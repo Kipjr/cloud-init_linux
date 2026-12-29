@@ -235,17 +235,42 @@
     - containerd_new_data_contents.stdout | trim == ''
     - not containerd_migration_marker.stat.exists
 
-- name: Configure containerd data root
+- name: Create default containerd configuration when absent
   become: true
   ansible.builtin.copy:
     dest: /etc/containerd/config.toml
     owner: root
     group: root
     mode: "0644"
+    force: false
     content: |
       version = 2
       root = "{{ containerd_root }}"
       state = "/run/containerd"
+  notify: Restart containerd
+
+- name: Configure containerd data root without replacing existing settings
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/containerd/config.toml
+    regexp: '^\\s*root\\s*='
+    line: 'root = "{{ containerd_root }}"'
+    insertafter: BOF
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart containerd
+
+- name: Configure containerd state directory without replacing existing settings
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/containerd/config.toml
+    regexp: '^\\s*state\\s*='
+    line: 'state = "/run/containerd"'
+    insertafter: BOF
+    owner: root
+    group: root
+    mode: "0644"
   notify: Restart containerd
 
 - name: Ensure containerd starts after data mount
