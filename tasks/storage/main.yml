@@ -17,28 +17,35 @@
   ansible.builtin.shell: |
     set -o pipefail
     root_source="$(findmnt --noheadings --output SOURCE /)"
-    lsblk --noheadings --paths --inverse --output PATH "$root_source" | tail -n 1
+    lsblk --inverse --noheadings --paths --output TYPE,PATH "$root_source" | awk '$1 == "disk" {print $2}'
   args:
     executable: /bin/bash
   register: storage_root_disk
   changed_when: false
 
+- name: Validate root disk detection
+  ansible.builtin.assert:
+    that:
+      - storage_root_disk.stdout_lines | length > 0
+    fail_msg: "Cannot identify the physical disk or disks backing /. Refusing automatic disk provisioning."
+
 - name: Build eligible disk list
   ansible.builtin.set_fact:
+    storage_root_disks: "{{ storage_root_disk.stdout_lines }}"
     storage_disks: >-
       {{
         (storage_lsblk.stdout | from_json).blockdevices
         | selectattr('type', 'equalto', 'disk')
         | selectattr('rm', 'equalto', false)
         | selectattr('ro', 'equalto', false)
-        | rejectattr('name', 'equalto', storage_root_disk.stdout | trim)
+        | rejectattr('name', 'in', storage_root_disk.stdout_lines)
         | list
       }}
 
 - name: Report storage disk selection
   ansible.builtin.debug:
     msg:
-      - "Root disk excluded: {{ storage_root_disk.stdout | trim }}"
+      - "Root disk(s) excluded: {{ storage_root_disk.stdout_lines }}"
       - "Eligible data disks: {{ storage_disks | map(attribute='name') | list }}"
       - "Second physical disk is assigned to /mnt/data; third physical disk is assigned to /var/log."
 
