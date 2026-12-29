@@ -1,0 +1,30 @@
+---
+- name: Reload systemd
+  become: true
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart containerd
+  become: true
+  ansible.builtin.systemd:
+    name: containerd
+    enabled: true
+    state: restarted
+
+- name: Restart Docker
+  become: true
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: restarted
+
+- name: Reload rootless Docker systemd
+  become: true
+  become_user: "{{ docker_rootless_user }}"
+  environment:
+    HOME: "{{ docker_rootless_home }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+  ansible.builtin.systemd:
+    scope: user
+    daemon_reload: true
