@@ -36,6 +36,7 @@ fi
 if [[ -z "$REPO_DIR" ]]; then
     mkdir -p "$CACHE_ROOT"
     REPO_DIR="$CACHE_ROOT/$REPO_BRANCH"
+    mkdir -p "$(dirname -- "$REPO_DIR")"
     if [[ -d "$REPO_DIR/.git" ]]; then
         log "Repository already exists at $REPO_DIR; using the downloaded checkout."
     else
