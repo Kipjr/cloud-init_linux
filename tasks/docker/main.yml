@@ -575,6 +575,12 @@
         path: "{{ docker_rootless_data_root }}/.cloud-init-linux-migrated"
       register: rootless_migration_marker
 
+    - name: Refuse ambiguous rootless Docker data migration
+      ansible.builtin.assert:
+        that:
+          - docker_rootless_legacy_data_root == docker_rootless_data_root or not rootless_legacy_data.stat.exists or rootless_new_data_contents.stdout | trim == '' or rootless_migration_marker.stat.exists
+        fail_msg: "Both {{ docker_rootless_legacy_data_root }} and {{ docker_rootless_data_root }} contain data. Reconcile them manually before provisioning."
+
     - name: Stop an existing rootless Docker user service before data migration
       become: true
       become_user: "{{ docker_rootless_user }}"
@@ -592,12 +598,6 @@
         - rootless_legacy_data.stat.exists | default(false)
         - rootless_new_data_contents.stdout | default('') | trim == ''
         - not rootless_migration_marker.stat.exists | default(false)
-
-    - name: Refuse ambiguous rootless Docker data migration
-      ansible.builtin.assert:
-        that:
-          - docker_rootless_legacy_data_root == docker_rootless_data_root or not rootless_legacy_data.stat.exists or rootless_new_data_contents.stdout | trim == '' or rootless_migration_marker.stat.exists
-        fail_msg: "Both {{ docker_rootless_legacy_data_root }} and {{ docker_rootless_data_root }} contain data. Reconcile them manually before provisioning."
 
     - name: Migrate existing rootless Docker data
       become: true
