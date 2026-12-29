@@ -134,6 +134,100 @@
     - storage_disks | length >= 2
     - storage_log_vg_check.rc == 0
 
+- name: Check whether /mnt/data is already mounted
+  become: true
+  ansible.builtin.command: mountpoint --quiet /mnt/data
+  register: storage_data_mount_check
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Refuse an unexpected existing /mnt/data mount
+  ansible.builtin.assert:
+    that:
+      - storage_data_vg_check.rc == 0
+    fail_msg: "/mnt/data is already mounted but the expected vg_data volume group does not exist. Refusing to replace the mount."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Read current /mnt/data device identity
+  become: true
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --output, MAJ:MIN, --target, /mnt/data]
+  register: storage_current_mount_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Read expected data logical volume identity
+  become: true
+  ansible.builtin.command:
+    argv: [lsblk, --noheadings, --output, MAJ:MIN, /dev/vg_data/lv_data]
+  register: storage_expected_mount_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Refuse to replace an unrelated /mnt/data filesystem
+  ansible.builtin.assert:
+    that:
+      - storage_current_mount_device.stdout | trim == storage_expected_mount_device.stdout | trim
+    fail_msg: "/mnt/data is mounted from a device other than /dev/vg_data/lv_data. Refusing to hide existing data."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Look up rootless Docker account before mounting data disk
+  become: true
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ docker_rootless_user | default('docker') }}"]
+  register: storage_rootless_account
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+
+- name: Stop rootless Docker before mounting data disk
+  become: true
+  become_user: "{{ docker_rootless_user | default('docker') }}"
+  environment:
+    HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    state: stopped
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_rootless_account.rc == 0
+
+- name: Stop system Docker and containerd before mounting data disk
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+
 - name: Configure data disk
   when:
     - storage_enabled | bool
@@ -212,16 +306,6 @@
         group: root
         mode: "0755"
 
-    - name: Mount data filesystem persistently
-      become: true
-      ansible.posix.mount:
-        path: /mnt/data
-        src: /dev/vg_data/lv_data
-        fstype: "{{ storage_data_fstype }}"
-        opts: defaults
-        dump: "0"
-        passno: "2"
-        state: mounted
 
 - name: Configure dedicated log disk
   when:
@@ -335,7 +419,79 @@
       ansible.builtin.command: systemctl daemon-reload
       changed_when: true
 
-- name: Ensure data volume is mounted on subsequent runs
+- name: Ensure data mount directory exists
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Check existing data directory contents before mounting
+  become: true
+  ansible.builtin.command:
+    argv: [find, /mnt/data, -mindepth, "1", -maxdepth, "1", -print, -quit]
+  register: storage_existing_data_contents
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+
+- name: Create temporary data migration mount directory
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data-staging
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Mount data volume temporarily for existing data migration
+  become: true
+  ansible.posix.mount:
+    path: /mnt/data-staging
+    src: /dev/vg_data/lv_data
+    fstype: "{{ storage_data_fstype }}"
+    state: ephemeral
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Copy existing /mnt/data contents to the new data disk
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAX, --numeric-ids, /mnt/data/, /mnt/data-staging/]
+  changed_when: true
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Unmount temporary data migration filesystem
+  become: true
+  ansible.posix.mount:
+    path: /mnt/data-staging
+    state: unmounted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Mount data filesystem persistently
   become: true
   ansible.posix.mount:
     path: /mnt/data
@@ -348,7 +504,6 @@
   when:
     - storage_enabled | bool
     - storage_disks | length >= 1
-    - storage_data_vg_check.rc == 0
 
 - name: Ensure log volume is mounted on subsequent runs
   become: true
