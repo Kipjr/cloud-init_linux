@@ -1,8 +1,12 @@
 ---
+- name: Normalize Docker mode
+  ansible.builtin.set_fact:
+    docker_mode: "{{ 'rootless' if docker_type == 'rootless' else 'rootfull' }}"
+
 - name: Validate Docker configuration
   ansible.builtin.assert:
     that:
-      - docker_type in ['rootless', 'rootfull']
+      - docker_type in ['rootless', 'rootfull', 'rootful', 'regular']
       - (docker_type != 'rootless') or (docker_rootless_user | length > 0)
     fail_msg: "docker_type must be rootless (default) or rootfull."
 
@@ -110,7 +114,7 @@
     - Restart containerd
 
 - name: Configure rootful Docker
-  when: docker_type == 'rootfull'
+  when: docker_mode == 'rootfull'
   block:
     - name: Ensure rootful Docker data directory exists
       become: true
@@ -163,7 +167,7 @@
         state: started
 
 - name: Configure rootless Docker
-  when: docker_type == 'rootless'
+  when: docker_mode == 'rootless'
   block:
     - name: Ensure rootless Docker account exists
       become: true
@@ -257,6 +261,15 @@
       args:
         creates: "{{ docker_rootless_home }}/.config/systemd/user/docker.service"
 
+    - name: Ensure rootless Docker systemd drop-in directory exists
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_home }}/.config/systemd/user/docker.service.d"
+        state: directory
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_rootless_gid_actual }}"
+        mode: "0755"
+
     - name: Add rootless Docker mount dependency
       become: true
       ansible.builtin.copy:
@@ -284,11 +297,21 @@
 
 - name: Set Docker deployment account
   ansible.builtin.set_fact:
-    dockhand_user: "{{ docker_rootless_user if docker_type == 'rootless' else (ansible_user_id | default('root')) }}"
-    dockhand_home: "{{ docker_rootless_home if docker_type == 'rootless' else (ansible_env.HOME | default('/root')) }}"
-    dockhand_uid: "{{ docker_rootless_uid_actual if docker_type == 'rootless' else (ansible_facts['user_uid'] | default(0)) }}"
-    dockhand_gid: "{{ docker_rootless_gid_actual if docker_type == 'rootless' else (ansible_facts['user_gid'] | default(0)) }}"
-    dockhand_socket: "{{ '/run/user/' ~ docker_rootless_uid_actual ~ '/docker.sock' if docker_type == 'rootless' else '/var/run/docker.sock' }}"
+    dockhand_user: "{{ docker_rootless_user if docker_mode == 'rootless' else (ansible_user_id | default('root')) }}"
+    dockhand_home: "{{ docker_rootless_home if docker_mode == 'rootless' else (ansible_env.HOME | default('/root')) }}"
+    dockhand_uid: "{{ docker_rootless_uid_actual if docker_mode == 'rootless' else (ansible_facts['user_uid'] | default(0)) }}"
+    dockhand_gid: "{{ docker_rootless_gid_actual if docker_mode == 'rootless' else (ansible_facts['user_gid'] | default(0)) }}"
+    dockhand_socket: "{{ '/run/user/' ~ docker_rootless_uid_actual ~ '/docker.sock' if docker_mode == 'rootless' else '/var/run/docker.sock' }}"
+
+- name: Ensure /mnt/data exists when no separate data disk is configured
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: (storage_disks | default([]) | length < 1) or not (storage_enabled | bool)
 
 - name: Create Dockhand deployment directory
   become: true
@@ -351,9 +374,9 @@
 
 - name: Start Dockhand using the selected Docker daemon
   become: true
-  become_user: "{{ dockhand_user }}"
+  become_user: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
   environment:
-    HOME: "{{ dockhand_home }}"
+    HOME: "{{ dockhand_home if docker_mode == 'rootless' else '/root' }}"
     DOCKER_HOST: "unix://{{ dockhand_socket }}"
   ansible.builtin.command:
     argv: [docker, compose, up, --detach, --pull, missing]
