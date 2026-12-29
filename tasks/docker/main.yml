@@ -60,6 +60,51 @@
       Components: stable
       Signed-By: /etc/apt/keyrings/docker.asc
 
+- name: Look up an existing rootless Docker account before package replacement
+  become: true
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ docker_rootless_user }}"]
+  register: preinstall_rootless_account
+  changed_when: false
+  failed_when: false
+
+- name: Stop an existing rootless Docker service before package replacement
+  become: true
+  become_user: "{{ docker_rootless_user }}"
+  environment:
+    HOME: "{{ preinstall_rootless_account.stdout.split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ preinstall_rootless_account.stdout.split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ preinstall_rootless_account.stdout.split(':')[2] }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    state: stopped
+  failed_when: false
+  when: preinstall_rootless_account.rc == 0
+
+- name: Stop existing system Docker and containerd services before package replacement
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+
+- name: Remove conflicting distribution Docker packages
+  become: true
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-doc
+      - docker-compose
+      - docker-compose-v2
+      - podman-docker
+      - containerd
+      - runc
+    state: absent
+    purge: false
+    autoremove: false
+
 - name: Install Docker Engine and Compose plugin
   become: true
   ansible.builtin.apt:
