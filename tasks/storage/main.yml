@@ -358,9 +358,9 @@
   become: true
   become_user: "{{ docker_rootless_user | default('docker') }}"
   environment:
-    HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
+    HOME: "{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}/bus"
   ansible.builtin.command: systemctl --user is-active docker
   register: storage_rootless_service_state
   changed_when: false
@@ -389,9 +389,9 @@
       become: true
       become_user: "{{ docker_rootless_user | default('docker') }}"
       environment:
-        HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
-        XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
-        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
+        HOME: "{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[5] }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}/bus"
       ansible.builtin.systemd:
         name: docker
         scope: user
@@ -468,9 +468,9 @@
   become: true
   become_user: "{{ docker_rootless_user | default('docker') }}"
   environment:
-    HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
+    HOME: "{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}/bus"
   ansible.builtin.systemd:
     name: docker
     scope: user
