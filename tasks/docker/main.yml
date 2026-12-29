@@ -586,25 +586,6 @@
       when: rootless_subgid_check.rc != 0
 
 
-    - name: Read effective rootless subordinate UID range
-      become: true
-      ansible.builtin.command:
-        argv: [awk, "-F:", -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subuid]
-      register: rootless_subuid_start_actual
-      changed_when: false
-
-    - name: Read effective rootless subordinate GID range
-      become: true
-      ansible.builtin.command:
-        argv: [awk, "-F:", -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subgid]
-      register: rootless_subgid_start_actual
-      changed_when: false
-
-    - name: Set effective rootless subordinate ID ranges
-      ansible.builtin.set_fact:
-        docker_rootless_subuid_start_actual: "{{ rootless_subuid_start_actual.stdout | int }}"
-        docker_rootless_subgid_start_actual: "{{ rootless_subgid_start_actual.stdout | int }}"
-
     - name: Inspect existing rootless Docker daemon configuration
       become: true
       ansible.builtin.stat:
@@ -853,8 +834,8 @@
     path: /mnt/data/dockhand
     state: directory
     owner: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
-    group: "{{ (docker_rootless_subgid_start_actual | int) + 1000 if docker_mode == 'rootless' else dockhand_gid }}"
-    mode: "{{ '0770' if docker_mode == 'rootless' else '0750' }}"
+    group: "{{ dockhand_gid if docker_mode == 'rootless' else dockhand_gid }}"
+    mode: "{{ '0700' if docker_mode == 'rootless' else '0750' }}"
   when: dockhand_install | bool
 
 - name: Write Dockhand environment file
@@ -867,8 +848,8 @@
     content: |
       DOCKER_SOCKET={{ dockhand_socket }}
       DOCKER_SOCKET_GID={{ 0 if docker_mode == 'rootless' else dockhand_socket_gid }}
-      DOCKER_PUID={{ 1001 if docker_mode == 'rootless' else dockhand_uid }}
-      DOCKER_PGID={{ 1001 if docker_mode == 'rootless' else dockhand_gid }}
+      DOCKER_PUID={{ 0 if docker_mode == 'rootless' else dockhand_uid }}
+      DOCKER_PGID={{ 0 if docker_mode == 'rootless' else dockhand_gid }}
       DOCKHAND_PORT={{ dockhand_port }}
       DOCKHAND_IMAGE={{ dockhand_image }}
   when: dockhand_install | bool
