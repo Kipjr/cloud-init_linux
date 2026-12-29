@@ -253,7 +253,7 @@
   become: true
   ansible.builtin.lineinfile:
     path: /etc/containerd/config.toml
-    regexp: '^\\s*root\\s*='
+    regexp: '^\s*root\s*='
     line: 'root = "{{ containerd_root }}"'
     insertafter: BOF
     owner: root
@@ -265,7 +265,7 @@
   become: true
   ansible.builtin.lineinfile:
     path: /etc/containerd/config.toml
-    regexp: '^\\s*state\\s*='
+    regexp: '^\s*state\s*='
     line: 'state = "/run/containerd"'
     insertafter: BOF
     owner: root
