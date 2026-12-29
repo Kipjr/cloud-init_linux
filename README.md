@@ -91,3 +91,19 @@ _~Debian 13 (trixie)~ - When available on ansible-lockdown.._
 | `/tmp`           | 1 GB               | ext4 or tmpfs            | Ephemeral temp storage. Prefer `tmpfs` if RAM allows.                                                    |
 | `/opt/data`      | x GB + remainder   | ext4 or XFS              | Primary persistent data storage.                                                                         |
 
+
+
+# Debian provisioning (new)
+
+Debian 12 and Debian 13 provisioning includes LVM-backed data/log disks, rootless or rootful Docker, containerd data relocation and Dockhand deployment. Bash and PowerShell 7 bootstrap scripts reuse an existing checkout or clone the selected branch before running the central Ansible playbook.
+
+See [Debian provisioning documentation](docs/debian-provisioning.md) for variables, disk safety, Semaphore setup and standalone commands.
+
+Defaults:
+- Docker enabled with rootless mode.
+- Second physical disk (excluding the OS disk) is provisioned as LVM at `/mnt/data`.
+- Third physical disk is provisioned as LVM at `/var/log`.
+- Docker, rootless Docker and containerd store data below `/mnt/data`.
+- Dockhand Compose deployment is created at `~/docker/dockhand`.
+
+Disk signature protection is enabled by default. Review the disk policy before running this playbook on production hosts.
