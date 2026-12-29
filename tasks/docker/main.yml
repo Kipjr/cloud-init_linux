@@ -486,7 +486,7 @@
       ansible.builtin.command:
         argv:
           - awk
-          - -F:
+          - "-F:"
           - -v
           - "user={{ docker_rootless_user }}"
           - "$1 == user && $3 >= 65536 { found=1 } END { exit !found }"
@@ -500,7 +500,7 @@
       ansible.builtin.command:
         argv:
           - awk
-          - -F:
+          - "-F:"
           - -v
           - "user={{ docker_rootless_user }}"
           - -v
@@ -538,7 +538,7 @@
       ansible.builtin.command:
         argv:
           - awk
-          - -F:
+          - "-F:"
           - -v
           - "user={{ docker_rootless_user }}"
           - "$1 == user && $3 >= 65536 { found=1 } END { exit !found }"
@@ -552,7 +552,7 @@
       ansible.builtin.command:
         argv:
           - awk
-          - -F:
+          - "-F:"
           - -v
           - "user={{ docker_rootless_user }}"
           - -v
@@ -589,14 +589,14 @@
     - name: Read effective rootless subordinate UID range
       become: true
       ansible.builtin.command:
-        argv: [awk, -F:, -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subuid]
+        argv: [awk, "-F:", -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subuid]
       register: rootless_subuid_start_actual
       changed_when: false
 
     - name: Read effective rootless subordinate GID range
       become: true
       ansible.builtin.command:
-        argv: [awk, -F:, -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subgid]
+        argv: [awk, "-F:", -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subgid]
       register: rootless_subgid_start_actual
       changed_when: false
 
