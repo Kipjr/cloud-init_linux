@@ -325,6 +325,10 @@
       register: docker_daemon_config_raw
       when: docker_daemon_config_stat.stat.exists
 
+    - name: Merge rootful Docker data root into existing daemon configuration
+      ansible.builtin.set_fact:
+        docker_daemon_config_final: "{{ ((docker_daemon_config_raw.content | b64decode | from_json) if docker_daemon_config_stat.stat.exists else {}) | combine({'data-root': docker_data_root}) }}"
+
     - name: Set existing rootful Docker data path
       ansible.builtin.set_fact:
         docker_legacy_data_root: "{{ ((docker_daemon_config_raw.content | b64decode | from_json).get('data-root') or '/var/lib/docker') if docker_daemon_config_stat.stat.exists else '/var/lib/docker' }}"
@@ -398,12 +402,7 @@
         owner: root
         group: root
         mode: "0644"
-        content: |
-          {
-            "data-root": "{{ docker_data_root }}",
-            "iptables": true,
-            "log-driver": "local"
-          }
+        content: "{{ docker_daemon_config_final | to_nice_json }}"
       notify: Restart Docker
 
     - name: Ensure rootful Docker waits for data mount
@@ -692,12 +691,7 @@
       ansible.builtin.copy:
         dest: "{{ docker_rootless_home }}/.config/docker/daemon.json"
         mode: "0600"
-        content: |
-          {
-            "data-root": "{{ docker_rootless_data_root }}",
-            "iptables": true,
-            "log-driver": "local"
-          }
+        content: "{{ docker_rootless_daemon_config_final | to_nice_json }}"
       notify: Restart rootless Docker
 
     - name: Install rootless Docker user service
