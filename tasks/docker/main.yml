@@ -8,6 +8,7 @@
     that:
       - docker_type in ['rootless', 'rootfull', 'rootful', 'regular']
       - (docker_type != 'rootless') or (docker_rootless_user | length > 0)
+      - (docker_type != 'rootless') or (docker_rootless_user != 'root')
       - (docker_type != 'rootless') or (docker_rootless_subuid_count | int >= 65536)
     fail_msg: "docker_type must be rootless (default) or rootfull."
 
