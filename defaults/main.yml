@@ -656,3 +656,20 @@ ubtu24cis_logrotate_pkg_install: true
 ubtu24cis_logrotate: "daily"
 ubtu24cis_auditd_disk_full_action: halt
 ubtu24cis_auditd_disk_error_action: syslog
+
+# Debian storage and container runtime defaults
+storage_enabled: true
+storage_data_fstype: ext4
+storage_allow_disk_wipe: false
+docker_install: true
+docker_type: rootless
+docker_rootless_user: docker
+docker_rootless_uid: 1000
+docker_rootless_subuid_start: 100000
+docker_rootless_subuid_count: 65536
+docker_data_root: /mnt/data/docker
+docker_rootless_data_root: /mnt/data/docker-rootless
+containerd_root: /mnt/data/containerd
+dockhand_install: true
+dockhand_port: 3000
+dockhand_image: fnsys/dockhand:latest
