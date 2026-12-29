@@ -414,7 +414,26 @@
         passno: "2"
         state: mounted
 
-    - name: Ensure systemd waits for the log mount
+    - name: Restart systemd-journald after moving /var/log
+  become: true
+  ansible.builtin.systemd:
+    name: systemd-journald
+    state: restarted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Restart rsyslog after moving /var/log when installed
+  become: true
+  ansible.builtin.systemd:
+    name: rsyslog
+    state: restarted
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Ensure systemd waits for the log mount
       become: true
       ansible.builtin.command: systemctl daemon-reload
       changed_when: true
@@ -472,7 +491,7 @@
 - name: Copy existing /mnt/data contents to the new data disk
   become: true
   ansible.builtin.command:
-    argv: [rsync, -aHAX, --numeric-ids, /mnt/data/, /mnt/data-staging/]
+    argv: [rsync, -aHAXx, --numeric-ids, /mnt/data/, /mnt/data-staging/]
   changed_when: true
   when:
     - storage_enabled | bool
