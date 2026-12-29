@@ -585,6 +585,46 @@
       when: rootless_subgid_check.rc != 0
 
 
+    - name: Read effective rootless subordinate UID range
+      become: true
+      ansible.builtin.command:
+        argv: [awk, -F:, -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subuid]
+      register: rootless_subuid_start_actual
+      changed_when: false
+
+    - name: Read effective rootless subordinate GID range
+      become: true
+      ansible.builtin.command:
+        argv: [awk, -F:, -v, "user={{ docker_rootless_user }}", "$1 == user {print $2; exit}", /etc/subgid]
+      register: rootless_subgid_start_actual
+      changed_when: false
+
+    - name: Set effective rootless subordinate ID ranges
+      ansible.builtin.set_fact:
+        docker_rootless_subuid_start_actual: "{{ rootless_subuid_start_actual.stdout | int }}"
+        docker_rootless_subgid_start_actual: "{{ rootless_subgid_start_actual.stdout | int }}"
+
+    - name: Inspect existing rootless Docker daemon configuration
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_rootless_home }}/.config/docker/daemon.json"
+      register: rootless_daemon_config_stat
+
+    - name: Read existing rootless Docker daemon configuration
+      become: true
+      ansible.builtin.slurp:
+        src: "{{ docker_rootless_home }}/.config/docker/daemon.json"
+      register: rootless_daemon_config_raw
+      when: rootless_daemon_config_stat.stat.exists
+
+    - name: Merge rootless Docker data root into existing daemon configuration
+      ansible.builtin.set_fact:
+        docker_rootless_daemon_config_final: "{{ ((rootless_daemon_config_raw.content | b64decode | from_json) if rootless_daemon_config_stat.stat.exists else {}) | combine({'data-root': docker_rootless_data_root}) }}"
+
+    - name: Set existing rootless Docker data path
+      ansible.builtin.set_fact:
+        docker_rootless_legacy_data_root: "{{ ((rootless_daemon_config_raw.content | b64decode | from_json).get('data-root') or docker_rootless_home ~ '/.local/share/docker') if rootless_daemon_config_stat.stat.exists else docker_rootless_home ~ '/.local/share/docker' }}"
+
     - name: Ensure rootless Docker data root exists before migration
       become: true
       ansible.builtin.file:
