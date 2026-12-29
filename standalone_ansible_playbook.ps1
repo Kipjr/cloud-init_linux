@@ -1,3 +1,4 @@
+<# PowerShell 7 bootstrap for Debian-based Ansible controllers. #>
 [CmdletBinding()]
 param(
     [string]$GitHubRepoUrl = "https://github.com/Kipjr/cloud-init_linux.git",
