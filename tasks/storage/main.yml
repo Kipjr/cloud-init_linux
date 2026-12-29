@@ -413,27 +413,11 @@
         dump: "0"
         passno: "2"
         state: mounted
+      notify:
+        - Restart systemd-journald
+        - Restart rsyslog
 
-    - name: Restart systemd-journald after moving /var/log
-  become: true
-  ansible.builtin.systemd:
-    name: systemd-journald
-    state: restarted
-  when:
-    - storage_enabled | bool
-    - storage_disks | length >= 2
-
-- name: Restart rsyslog after moving /var/log when installed
-  become: true
-  ansible.builtin.systemd:
-    name: rsyslog
-    state: restarted
-  failed_when: false
-  when:
-    - storage_enabled | bool
-    - storage_disks | length >= 2
-
-- name: Ensure systemd waits for the log mount
+    - name: Ensure systemd waits for the log mount
       become: true
       ansible.builtin.command: systemctl daemon-reload
       changed_when: true
@@ -534,6 +518,9 @@
     dump: "0"
     passno: "2"
     state: mounted
+  notify:
+    - Restart systemd-journald
+    - Restart rsyslog
   when:
     - storage_enabled | bool
     - storage_disks | length >= 2
