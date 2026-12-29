@@ -49,6 +49,18 @@
       - "Eligible data disks: {{ storage_disks | map(attribute='name') | list }}"
       - "Second physical disk is assigned to /mnt/data; third physical disk is assigned to /var/log."
 
+- name: Set selected data disk identity
+  ansible.builtin.set_fact:
+    storage_data_disk: "{{ storage_disks[0].name }}"
+    storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
+  when: storage_disks | length >= 1
+
+- name: Set selected log disk identity
+  ansible.builtin.set_fact:
+    storage_log_disk: "{{ storage_disks[1].name }}"
+    storage_log_partition: "{{ storage_disks[1].name }}{{ 'p' if storage_disks[1].name is search('nvme|mmcblk') else '' }}1"
+  when: storage_disks | length >= 2
+
 - name: Install LVM and filesystem tools when extra disks exist
   become: true
   ansible.builtin.apt:
@@ -83,6 +95,36 @@
   failed_when: false
   changed_when: false
   when: storage_disks | length >= 2
+
+- name: Verify existing data volume group uses the selected second disk
+  become: true
+  ansible.builtin.command:
+    argv: [pvs, --noheadings, --options, pv_name, vg_data]
+  register: storage_data_pv_check
+  changed_when: false
+  when: storage_data_vg_check.rc == 0
+
+- name: Refuse an unexpected data volume group layout
+  ansible.builtin.assert:
+    that:
+      - storage_data_pv_check.stdout | trim == storage_data_partition
+    fail_msg: "vg_data is not backed only by the selected second disk {{ storage_data_partition }}. Review the existing LVM layout manually."
+  when: storage_data_vg_check.rc == 0
+
+- name: Verify existing log volume group uses the selected third disk
+  become: true
+  ansible.builtin.command:
+    argv: [pvs, --noheadings, --options, pv_name, vg_logs]
+  register: storage_log_pv_check
+  changed_when: false
+  when: storage_log_vg_check.rc == 0
+
+- name: Refuse an unexpected log volume group layout
+  ansible.builtin.assert:
+    that:
+      - storage_log_pv_check.stdout | trim == storage_log_partition
+    fail_msg: "vg_logs is not backed only by the selected third disk {{ storage_log_partition }}. Review the existing LVM layout manually."
+  when: storage_log_vg_check.rc == 0
 
 - name: Configure data disk
   when:
