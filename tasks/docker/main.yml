@@ -132,7 +132,7 @@
   ansible.builtin.assert:
     that:
       - containerd_legacy_data_root == containerd_root or not containerd_legacy_data.stat.exists or containerd_new_data_contents.stdout | trim == '' or containerd_migration_marker.stat.exists
-    fail_msg: "Both /var/lib/containerd and {{ containerd_root }} contain data. Reconcile them manually before provisioning."
+    fail_msg: "Both {{ containerd_legacy_data_root }} and {{ containerd_root }} contain data. Reconcile them manually before provisioning."
 
 - name: Migrate existing containerd data
   become: true
@@ -275,7 +275,7 @@
       ansible.builtin.assert:
         that:
           - docker_legacy_data_root == docker_data_root or not docker_legacy_data.stat.exists or docker_new_data_contents.stdout | trim == '' or docker_migration_marker.stat.exists
-        fail_msg: "Both /var/lib/docker and {{ docker_data_root }} contain data. Reconcile them manually before provisioning."
+        fail_msg: "Both {{ docker_legacy_data_root }} and {{ docker_data_root }} contain data. Reconcile them manually before provisioning."
 
     - name: Migrate existing rootful Docker data
       become: true
@@ -496,7 +496,7 @@
     - name: Check existing rootless Docker data
       become: true
       ansible.builtin.stat:
-        path: "{{ docker_rootless_home }}/.local/share/docker"
+        path: "{{ docker_rootless_legacy_data_root }}"
       register: rootless_legacy_data
 
     - name: Check whether rootless Docker data root is empty
@@ -515,14 +515,15 @@
     - name: Refuse ambiguous rootless Docker data migration
       ansible.builtin.assert:
         that:
-          - not rootless_legacy_data.stat.exists or rootless_new_data_contents.stdout | trim == '' or rootless_migration_marker.stat.exists
-        fail_msg: "Both the default rootless Docker data directory and {{ docker_rootless_data_root }} contain data. Reconcile them manually before provisioning."
+          - docker_rootless_legacy_data_root == docker_rootless_data_root or not rootless_legacy_data.stat.exists or rootless_new_data_contents.stdout | trim == '' or rootless_migration_marker.stat.exists
+        fail_msg: "Both {{ docker_rootless_legacy_data_root }} and {{ docker_rootless_data_root }} contain data. Reconcile them manually before provisioning."
 
     - name: Migrate existing rootless Docker data
       become: true
       ansible.builtin.command:
-        argv: [rsync, -aHAXx, --numeric-ids, "{{ docker_rootless_home }}/.local/share/docker/", "{{ docker_rootless_data_root }}/"]
+        argv: [rsync, -aHAXx, --numeric-ids, "{{ docker_rootless_legacy_data_root }}/", "{{ docker_rootless_data_root }}/"]
       when:
+        - docker_rootless_legacy_data_root != docker_rootless_data_root
         - rootless_legacy_data.stat.exists
         - rootless_new_data_contents.stdout | trim == ''
         - not rootless_migration_marker.stat.exists
