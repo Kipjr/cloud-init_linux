@@ -10,6 +10,22 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 function Write-Log { param([string]$Message) Write-Host "[cloud-init_linux] $Message" }
+function Install-DebianPackages {
+    param([string[]]$Packages)
+    if (-not $IsLinux) { throw "Automatic dependency installation is supported on Debian-based Linux only." }
+    $Uid = (& id -u).Trim()
+    if ($Uid -eq "0") {
+        & apt-get update
+        if ($LASTEXITCODE -ne 0) { throw "apt-get update failed." }
+        & apt-get install -y @Packages
+    }
+    else {
+        & sudo apt-get update
+        if ($LASTEXITCODE -ne 0) { throw "sudo apt-get update failed." }
+        & sudo apt-get install -y @Packages
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Package installation failed." }
+}
 function Invoke-Checked { param([string]$File, [string[]]$Arguments) & $File @Arguments; if ($LASTEXITCODE -ne 0) { throw "$File failed with exit code $LASTEXITCODE" } }
 
 if (-not $WorkingDir) { $WorkingDir = (Get-Location).Path }
@@ -26,8 +42,9 @@ if (-not $RepoDir) {
         Write-Log "Repository already exists at $RepoDir; using the downloaded checkout."
     } else {
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-            if ($IsLinux) { sudo apt-get update; sudo apt-get install -y git } else { throw "Git is required." }
+            Install-DebianPackages -Packages @("git")
         }
+        if (Test-Path $RepoDir) { Remove-Item -Path $RepoDir -Recurse -Force }
         New-Item -ItemType Directory -Force -Path (Split-Path $RepoDir) | Out-Null
         Invoke-Checked -File git -Arguments @("clone", "--depth", "1", "--branch", $RepoBranch, $GitHubRepoUrl, $RepoDir)
     }
@@ -37,8 +54,7 @@ if (-not (Test-Path (Join-Path $RepoDir $PlaybookName))) { throw "Playbook not f
 if (-not (Test-Path (Join-Path $RepoDir "collections/requirements.yml"))) { throw "Collection requirements file is missing." }
 
 if (-not (Get-Command python3 -ErrorAction SilentlyContinue)) {
-    if ($IsLinux) { sudo apt-get update; sudo apt-get install -y python3 python3-venv python3-pip git }
-    else { throw "Python 3 is required to run Ansible." }
+    Install-DebianPackages -Packages @("python3", "python3-venv", "python3-pip", "git")
 }
 
 $VenvDir = Join-Path $RepoDir ".venv"
