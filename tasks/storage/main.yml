@@ -319,18 +319,7 @@
     - storage_disks | length >= 1
     - storage_data_mount_check.rc != 0
 
-- name: Configure data disk
-  when:
-    - storage_enabled | bool
-    - storage_disks | length >= 1
-    - storage_data_vg_check.rc != 0
-  block:
-    - name: Set data disk and partition path
-      ansible.builtin.set_fact:
-        storage_data_disk: "{{ storage_disks[0].name }}"
-        storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
-
-    - name: Check system Docker service state when Docker management is disabled
+- name: Check system Docker service state when Docker management is disabled
   become: true
   ansible.builtin.command: systemctl is-active docker.service
   register: storage_docker_service_state
@@ -385,7 +374,18 @@
     - storage_data_mount_check.rc != 0
     - not (docker_install | bool)
 
-    - name: Stop rootless Docker before mounting data disk
+- name: Configure data disk
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+  block:
+    - name: Set data disk and partition path
+      ansible.builtin.set_fact:
+        storage_data_disk: "{{ storage_disks[0].name }}"
+        storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
+
+        - name: Stop rootless Docker before mounting data disk
       become: true
       become_user: "{{ docker_rootless_user | default('docker') }}"
       environment:
