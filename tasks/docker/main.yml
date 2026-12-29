@@ -90,10 +90,29 @@
     group: root
     mode: "0711"
 
+- name: Inspect existing containerd configuration
+  become: true
+  ansible.builtin.stat:
+    path: /etc/containerd/config.toml
+  register: containerd_config_stat
+
+- name: Read existing containerd root path
+  become: true
+  ansible.builtin.command:
+    argv: [awk, -F, '"', '/^[[:space:]]*root[[:space:]]*=/{print $2; exit}', /etc/containerd/config.toml]
+  register: containerd_config_root
+  changed_when: false
+  failed_when: false
+  when: containerd_config_stat.stat.exists
+
+- name: Set existing containerd data path
+  ansible.builtin.set_fact:
+    containerd_legacy_data_root: "{{ containerd_config_root.stdout | default('') | trim if containerd_config_root is not skipped and containerd_config_root.stdout | default('') | trim | length > 0 else '/var/lib/containerd' }}"
+
 - name: Check existing containerd data
   become: true
   ansible.builtin.stat:
-    path: /var/lib/containerd
+    path: "{{ containerd_legacy_data_root }}"
   register: containerd_legacy_data
 
 - name: Check whether new containerd data root is empty
@@ -112,14 +131,15 @@
 - name: Refuse ambiguous containerd data migration
   ansible.builtin.assert:
     that:
-      - not containerd_legacy_data.stat.exists or containerd_new_data_contents.stdout | trim == '' or containerd_migration_marker.stat.exists
+      - containerd_legacy_data_root == containerd_root or not containerd_legacy_data.stat.exists or containerd_new_data_contents.stdout | trim == '' or containerd_migration_marker.stat.exists
     fail_msg: "Both /var/lib/containerd and {{ containerd_root }} contain data. Reconcile them manually before provisioning."
 
 - name: Migrate existing containerd data
   become: true
   ansible.builtin.command:
-    argv: [rsync, -aHAXx, --numeric-ids, /var/lib/containerd/, "{{ containerd_root }}/"]
+    argv: [rsync, -aHAXx, --numeric-ids, "{{ containerd_legacy_data_root }}/", "{{ containerd_root }}/"]
   when:
+    - containerd_legacy_data_root != containerd_root
     - containerd_legacy_data.stat.exists
     - containerd_new_data_contents.stdout | trim == ''
     - not containerd_migration_marker.stat.exists
@@ -215,10 +235,27 @@
         group: root
         mode: "0711"
 
+    - name: Inspect existing rootful Docker daemon configuration
+      become: true
+      ansible.builtin.stat:
+        path: /etc/docker/daemon.json
+      register: docker_daemon_config_stat
+
+    - name: Read existing rootful Docker daemon configuration
+      become: true
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: docker_daemon_config_raw
+      when: docker_daemon_config_stat.stat.exists
+
+    - name: Set existing rootful Docker data path
+      ansible.builtin.set_fact:
+        docker_legacy_data_root: "{{ ((docker_daemon_config_raw.content | b64decode | from_json).get('data-root') or '/var/lib/docker') if docker_daemon_config_stat.stat.exists else '/var/lib/docker' }}"
+
     - name: Check existing rootful Docker data
       become: true
       ansible.builtin.stat:
-        path: /var/lib/docker
+        path: "{{ docker_legacy_data_root }}"
       register: docker_legacy_data
 
     - name: Check whether rootful Docker data root is empty
@@ -237,14 +274,15 @@
     - name: Refuse ambiguous rootful Docker data migration
       ansible.builtin.assert:
         that:
-          - not docker_legacy_data.stat.exists or docker_new_data_contents.stdout | trim == '' or docker_migration_marker.stat.exists
+          - docker_legacy_data_root == docker_data_root or not docker_legacy_data.stat.exists or docker_new_data_contents.stdout | trim == '' or docker_migration_marker.stat.exists
         fail_msg: "Both /var/lib/docker and {{ docker_data_root }} contain data. Reconcile them manually before provisioning."
 
     - name: Migrate existing rootful Docker data
       become: true
       ansible.builtin.command:
-        argv: [rsync, -aHAXx, --numeric-ids, /var/lib/docker/, "{{ docker_data_root }}/"]
+        argv: [rsync, -aHAXx, --numeric-ids, "{{ docker_legacy_data_root }}/", "{{ docker_data_root }}/"]
       when:
+        - docker_legacy_data_root != docker_data_root
         - docker_legacy_data.stat.exists
         - docker_new_data_contents.stdout | trim == ''
         - not docker_migration_marker.stat.exists
