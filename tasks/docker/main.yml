@@ -327,17 +327,57 @@
         docker_rootless_gid_actual: "{{ ansible_facts.getent_passwd[docker_rootless_user][2] | int }}"
         docker_rootless_home: "{{ ansible_facts.getent_passwd[docker_rootless_user][4] }}"
 
-    - name: Ensure subordinate UID and GID ranges exist
+    - name: Check rootless subordinate UID range
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - -F:
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - "$1 == user && $3 >= 65536 { found=1 } END { exit !found }"
+          - /etc/subuid
+      register: rootless_subuid_check
+      changed_when: false
+      failed_when: false
+
+    - name: Add rootless subordinate UID range when missing
       become: true
       ansible.builtin.lineinfile:
-        path: "{{ item.path }}"
+        path: /etc/subuid
         regexp: "^{{ docker_rootless_user }}:"
         line: "{{ docker_rootless_user }}:{{ docker_rootless_subuid_start }}:{{ docker_rootless_subuid_count }}"
         create: true
+        owner: root
+        group: root
         mode: "0644"
-      loop:
-        - { path: /etc/subuid }
-        - { path: /etc/subgid }
+      when: rootless_subuid_check.rc != 0
+
+    - name: Check rootless subordinate GID range
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - -F:
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - "$1 == user && $3 >= 65536 { found=1 } END { exit !found }"
+          - /etc/subgid
+      register: rootless_subgid_check
+      changed_when: false
+      failed_when: false
+
+    - name: Add rootless subordinate GID range when missing
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/subgid
+        regexp: "^{{ docker_rootless_user }}:"
+        line: "{{ docker_rootless_user }}:{{ docker_rootless_subuid_start }}:{{ docker_rootless_subuid_count }}"
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: rootless_subgid_check.rc != 0
 
 
     - name: Ensure rootless Docker data root exists before migration
