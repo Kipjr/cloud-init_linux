@@ -504,7 +504,9 @@
         content: |
           [Unit]
           RequiresMountsFor=/mnt/data
-      notify: Reload rootless Docker systemd
+      notify:
+        - Reload rootless Docker systemd
+        - Restart rootless Docker
 
     - name: Enable rootless Docker service
       become: true
