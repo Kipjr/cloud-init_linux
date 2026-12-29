@@ -16,7 +16,7 @@
     - packages
 
 - name: Docker
-  when: ubtu24_run_task_docker
+  when: ubtu24_run_task_docker and docker_install | bool
   ansible.builtin.import_tasks: docker/main.yml
   tags:
     - docker
