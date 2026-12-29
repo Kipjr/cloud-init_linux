@@ -94,7 +94,9 @@ jobs:
         run: ansible-galaxy collection install -r collections/requirements.yml
 
       - name: Validate playbook syntax
-        run: ansible-playbook --syntax-check -i inventory site.yml
+        run: |
+          ansible-playbook --syntax-check -i inventory site.yml
+          ansible-playbook --syntax-check -i inventory tests/syntax-debian.yml
 
   playbook:
     needs: lint
