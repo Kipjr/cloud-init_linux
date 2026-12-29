@@ -32,7 +32,7 @@
 
 - name: Detect root device
   ansible.builtin.set_fact:
-    root_device: "{{ ansible_mounts | selectattr('mount','equalto','/') | map(attribute='device') | first }}"
+    root_device: "{{ ansible_facts['mounts'] | selectattr('mount','equalto','/') | map(attribute='device') | first }}"
     root_online: "{{ (ansible_mounts | selectattr('mount','equalto','/') | list | length) > 0 }}"
 
 - name: Determine if root disk is the only disk
