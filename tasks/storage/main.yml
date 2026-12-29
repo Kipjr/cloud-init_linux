@@ -243,36 +243,6 @@
     - storage_disks | length >= 1
     - storage_data_mount_check.rc != 0
 
-- name: Stop rootless Docker before mounting data disk
-  become: true
-  become_user: "{{ docker_rootless_user | default('docker') }}"
-  environment:
-    HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
-  ansible.builtin.systemd:
-    name: docker
-    scope: user
-    state: stopped
-  failed_when: false
-  when:
-    - storage_enabled | bool
-    - storage_disks | length >= 1
-    - storage_data_mount_check.rc != 0
-    - storage_rootless_account.rc == 0
-
-- name: Stop system Docker and containerd before mounting data disk
-  become: true
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    state: stopped
-  loop: [docker.service, docker.socket, containerd.service]
-  failed_when: false
-  when:
-    - storage_enabled | bool
-    - storage_disks | length >= 1
-    - storage_data_mount_check.rc != 0
-
 - name: Configure data disk
   when:
     - storage_enabled | bool
@@ -305,6 +275,38 @@
           - storage_data_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
         fail_msg: "Refusing to partition {{ storage_data_disk }} because it contains existing signatures. Set storage_allow_disk_wipe=true only after verifying that the disk can be erased."
 
+    - name: Stop rootless Docker before mounting data disk
+      become: true
+      become_user: "{{ docker_rootless_user | default('docker') }}"
+      environment:
+        HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
+      ansible.builtin.systemd:
+        name: docker
+        scope: user
+        state: stopped
+      failed_when: false
+      when:
+        - storage_enabled | bool
+        - storage_disks | length >= 1
+        - storage_data_mount_check.rc != 0
+        - storage_rootless_account.rc == 0
+    
+    
+    - name: Stop system Docker and containerd before mounting data disk
+      become: true
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: [docker.service, docker.socket, containerd.service]
+      failed_when: false
+      when:
+        - storage_enabled | bool
+        - storage_disks | length >= 1
+        - storage_data_mount_check.rc != 0
+    
+    
     - name: Create GPT partition table for data disk
       become: true
       community.general.parted:
@@ -351,6 +353,38 @@
         group: root
         mode: "0755"
 
+
+- name: Stop rootless Docker before mounting an existing data volume
+  become: true
+  become_user: "{{ docker_rootless_user | default('docker') }}"
+  environment:
+    HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    state: stopped
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc == 0
+    - storage_data_mount_check.rc != 0
+    - storage_rootless_account.rc == 0
+
+- name: Stop system runtimes before mounting an existing data volume
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc == 0
+    - storage_data_mount_check.rc != 0
 
 - name: Configure dedicated log disk
   when:
