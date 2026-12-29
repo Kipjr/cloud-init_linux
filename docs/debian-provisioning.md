@@ -48,7 +48,7 @@ Existing runtime data is copied with `rsync` when the destination is empty:
 - Rootless Docker: the default `~/.local/share/docker` to `/mnt/data/docker-rootless`.
 - containerd: `/var/lib/containerd` to `/mnt/data/containerd`.
 
-Migration markers make completed copies repeatable. If both source and destination contain data without a migration marker, the playbook stops. It does not merge or delete runtime data. A non-default rootless Docker data directory requires manual migration.
+Migration markers make completed copies repeatable. If both source and destination contain data without a migration marker, the playbook stops. It does not merge or delete runtime data. Existing custom rootful Docker, rootless Docker and containerd data roots are detected from their configuration and copied when the destination is empty.
 
 ## Dockhand
 
