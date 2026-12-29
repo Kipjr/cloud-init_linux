@@ -226,6 +226,23 @@
         argv: [loginctl, enable-linger, "{{ docker_rootless_user }}"]
       changed_when: false
 
+    - name: Ensure the rootless user manager waits for the data mount
+      become: true
+      ansible.builtin.file:
+        path: "/etc/systemd/system/user@{{ docker_rootless_uid_actual }}.service.d"
+        state: directory
+        mode: "0755"
+
+    - name: Add data mount dependency to the rootless user manager
+      become: true
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/user@{{ docker_rootless_uid_actual }}.service.d/storage.conf"
+        mode: "0644"
+        content: |
+          [Unit]
+          RequiresMountsFor=/mnt/data
+      notify: Reload systemd
+
     - name: Install rootless Docker daemon configuration
       become: true
       become_user: "{{ docker_rootless_user }}"
