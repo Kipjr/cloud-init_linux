@@ -556,24 +556,6 @@
         group: "{{ docker_rootless_gid_actual }}"
         mode: "0700"
 
-    - name: Stop an existing rootless Docker user service before data migration
-      become: true
-      become_user: "{{ docker_rootless_user }}"
-      environment:
-        HOME: "{{ docker_rootless_home }}"
-        XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
-        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
-      ansible.builtin.systemd:
-        name: docker
-        scope: user
-        state: stopped
-      failed_when: false
-      when:
-        - docker_rootless_legacy_data_root != docker_rootless_data_root
-        - rootless_legacy_data.stat.exists | default(false)
-        - rootless_new_data_contents.stdout | default('') | trim == ''
-        - not rootless_migration_marker.stat.exists | default(false)
-
     - name: Check existing rootless Docker data
       become: true
       ansible.builtin.stat:
@@ -592,6 +574,24 @@
       ansible.builtin.stat:
         path: "{{ docker_rootless_data_root }}/.cloud-init-linux-migrated"
       register: rootless_migration_marker
+
+    - name: Stop an existing rootless Docker user service before data migration
+      become: true
+      become_user: "{{ docker_rootless_user }}"
+      environment:
+        HOME: "{{ docker_rootless_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+      ansible.builtin.systemd:
+        name: docker
+        scope: user
+        state: stopped
+      failed_when: false
+      when:
+        - docker_rootless_legacy_data_root != docker_rootless_data_root
+        - rootless_legacy_data.stat.exists | default(false)
+        - rootless_new_data_contents.stdout | default('') | trim == ''
+        - not rootless_migration_marker.stat.exists | default(false)
 
     - name: Refuse ambiguous rootless Docker data migration
       ansible.builtin.assert:
