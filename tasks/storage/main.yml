@@ -385,7 +385,7 @@
         storage_data_disk: "{{ storage_disks[0].name }}"
         storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
 
-        - name: Stop rootless Docker before mounting data disk
+    - name: Stop rootless Docker before mounting data disk
       become: true
       become_user: "{{ docker_rootless_user | default('docker') }}"
       environment:
