@@ -263,6 +263,7 @@
             "iptables": true,
             "log-driver": "local"
           }
+      notify: Restart rootless Docker
 
     - name: Install rootless Docker user service
       become: true
@@ -316,6 +317,9 @@
     database: group
     key: docker
   when: docker_mode == 'rootfull'
+
+- name: Apply runtime configuration handlers
+  ansible.builtin.meta: flush_handlers
 
 - name: Set Docker deployment account
   ansible.builtin.set_fact:
