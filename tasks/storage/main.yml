@@ -231,6 +231,70 @@
     - storage_disks | length >= 1
     - storage_data_mount_check.rc == 0
 
+- name: Check new data disk signatures before changing either disk
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --no-act, "{{ storage_data_disk }}"]
+  register: storage_data_signatures
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+
+- name: Check new log disk signatures before changing either disk
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --no-act, "{{ storage_log_disk }}"]
+  register: storage_log_signatures
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
+
+- name: Refuse unsafe data disk signatures
+  ansible.builtin.assert:
+    that:
+      - storage_data_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
+    fail_msg: "Refusing to partition {{ storage_data_disk }} because it contains existing signatures. Set storage_allow_disk_wipe=true only after verifying that the disk can be erased."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+
+- name: Refuse unsafe log disk signatures
+  ansible.builtin.assert:
+    that:
+      - storage_log_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
+    fail_msg: "Refusing to partition {{ storage_log_disk }} because it contains existing signatures. Set storage_allow_disk_wipe=true only after verifying that the disk can be erased."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
+
+- name: Wipe selected data disk signatures when explicitly allowed
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --all, --force, "{{ storage_data_disk }}"]
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+    - storage_data_signatures.stdout | trim != ''
+    - storage_allow_disk_wipe | bool
+
+- name: Wipe selected log disk signatures when explicitly allowed
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --all, --force, "{{ storage_log_disk }}"]
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
+    - storage_log_signatures.stdout | trim != ''
+    - storage_allow_disk_wipe | bool
+
 - name: Look up rootless Docker account before mounting data disk
   become: true
   ansible.builtin.command:
@@ -253,27 +317,6 @@
       ansible.builtin.set_fact:
         storage_data_disk: "{{ storage_disks[0].name }}"
         storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
-
-    - name: Check data disk for existing signatures
-      become: true
-      ansible.builtin.command:
-        argv: [wipefs, --no-act, "{{ storage_data_disk }}"]
-      register: storage_data_signatures
-      changed_when: false
-
-    - name: Wipe data disk signatures only when explicitly allowed
-      become: true
-      ansible.builtin.command:
-        argv: [wipefs, --all, --force, "{{ storage_data_disk }}"]
-      when:
-        - storage_data_signatures.stdout | trim != ''
-        - storage_allow_disk_wipe | bool
-
-    - name: Refuse to modify a data disk with existing signatures
-      ansible.builtin.assert:
-        that:
-          - storage_data_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
-        fail_msg: "Refusing to partition {{ storage_data_disk }} because it contains existing signatures. Set storage_allow_disk_wipe=true only after verifying that the disk can be erased."
 
     - name: Stop rootless Docker before mounting data disk
       become: true
@@ -396,27 +439,6 @@
       ansible.builtin.set_fact:
         storage_log_disk: "{{ storage_disks[1].name }}"
         storage_log_partition: "{{ storage_disks[1].name }}{{ 'p' if storage_disks[1].name is search('nvme|mmcblk') else '' }}1"
-
-    - name: Check log disk for existing signatures
-      become: true
-      ansible.builtin.command:
-        argv: [wipefs, --no-act, "{{ storage_log_disk }}"]
-      register: storage_log_signatures
-      changed_when: false
-
-    - name: Wipe log disk signatures only when explicitly allowed
-      become: true
-      ansible.builtin.command:
-        argv: [wipefs, --all, --force, "{{ storage_log_disk }}"]
-      when:
-        - storage_log_signatures.stdout | trim != ''
-        - storage_allow_disk_wipe | bool
-
-    - name: Refuse to modify a log disk with existing signatures
-      ansible.builtin.assert:
-        that:
-          - storage_log_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
-        fail_msg: "Refusing to partition {{ storage_log_disk }} because it contains existing signatures. No data was changed."
 
     - name: Create GPT partition table for log disk
       become: true
