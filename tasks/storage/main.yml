@@ -86,7 +86,9 @@
   register: storage_data_vg_check
   failed_when: false
   changed_when: false
-  when: storage_disks | length >= 1
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
 
 - name: Check whether log volume group already exists
   become: true
@@ -94,7 +96,9 @@
   register: storage_log_vg_check
   failed_when: false
   changed_when: false
-  when: storage_disks | length >= 2
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
 
 - name: Verify existing data volume group uses the selected second disk
   become: true
@@ -103,6 +107,7 @@
   register: storage_data_pv_check
   changed_when: false
   when:
+    - storage_enabled | bool
     - storage_disks | length >= 1
     - storage_data_vg_check.rc == 0
 
@@ -122,6 +127,7 @@
   register: storage_log_pv_check
   changed_when: false
   when:
+    - storage_enabled | bool
     - storage_disks | length >= 2
     - storage_log_vg_check.rc == 0
 
