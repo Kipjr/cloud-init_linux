@@ -28,3 +28,15 @@
   ansible.builtin.systemd:
     scope: user
     daemon_reload: true
+
+- name: Restart rootless Docker
+  become: true
+  become_user: "{{ docker_rootless_user }}"
+  environment:
+    HOME: "{{ docker_rootless_home }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    state: restarted
