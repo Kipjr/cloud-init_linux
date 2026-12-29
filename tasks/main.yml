@@ -1,4 +1,10 @@
 ---
+- name: Import cloud-init supplied host variables when present
+  ansible.builtin.set_fact:
+    "{{ item.key }}": "{{ item.value }}"
+  loop: "{{ hostvars[inventory_hostname].get('all', {}).get('hosts', {}).get('localhost', {}) | dict2items }}"
+  when: hostvars[inventory_hostname].get('all', {}).get('hosts', {}).get('localhost', {}) is mapping
+
 - name: Set execution context
   ansible.builtin.set_fact:
     in_pipeline: "{{ (ansible_env.RUNNER_ENVIRONMENT | default('')) in ['github-hosted', 'self-hosted'] }}"
