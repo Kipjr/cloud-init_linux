@@ -1,7 +1,7 @@
 ---
 - name: Set execution context
   ansible.builtin.set_fact:
-    in_pipeline: "{{ (ansible_env.RUNNER_ENVIRONMENT | default('')) in ['github-hosted', 'self-hosted'] or (ansible_env.SEMAPHORE | default('') | length > 0) }}"
+    in_pipeline: "{{ (ansible_env.RUNNER_ENVIRONMENT | default('')) in ['github-hosted', 'self-hosted'] }}"
   changed_when: false
 
 - name: Include Debian 12 tasks
