@@ -255,7 +255,7 @@
         path: /mnt/log-disk
         src: /dev/vg_logs/lv_varlog
         fstype: ext4
-        state: mounted
+        state: ephemeral
 
     - name: Copy existing logs to the dedicated disk
       become: true
