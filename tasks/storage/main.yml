@@ -330,7 +330,62 @@
         storage_data_disk: "{{ storage_disks[0].name }}"
         storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
 
-    - name: Stop rootless Docker before mounting data disk
+    - name: Check system Docker service state when Docker management is disabled
+  become: true
+  ansible.builtin.command: systemctl is-active docker.service
+  register: storage_docker_service_state
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+
+- name: Check containerd service state when Docker management is disabled
+  become: true
+  ansible.builtin.command: systemctl is-active containerd.service
+  register: storage_containerd_service_state
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+
+- name: Check rootless Docker service state when Docker management is disabled
+  become: true
+  become_user: "{{ docker_rootless_user | default('docker') }}"
+  environment:
+    HOME: "{{ storage_rootless_account.stdout.split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ storage_rootless_account.stdout.split(':')[2] }}/bus"
+  ansible.builtin.command: systemctl --user is-active docker
+  register: storage_rootless_service_state
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+    - storage_rootless_account.rc == 0
+
+- name: Refuse data disk migration while unmanaged Docker services are active
+  ansible.builtin.assert:
+    that:
+      - storage_docker_service_state.rc != 0
+      - storage_containerd_service_state.rc != 0
+      - storage_rootless_account.rc != 0 or storage_rootless_service_state.rc != 0
+    fail_msg: "Docker or containerd is active but docker_install=false. Enable Docker management or stop the existing runtime before provisioning /mnt/data."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+
+- name: Stop rootless Docker before mounting data disk
       become: true
       become_user: "{{ docker_rootless_user | default('docker') }}"
       environment:
