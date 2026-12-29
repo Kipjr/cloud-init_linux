@@ -29,8 +29,8 @@
       {{
         (storage_lsblk.stdout | from_json).blockdevices
         | selectattr('type', 'equalto', 'disk')
-        | rejectattr('rm', 'equalto', true)
-        | rejectattr('ro', 'equalto', true)
+        | selectattr('rm', 'equalto', 0)
+        | selectattr('ro', 'equalto', 0)
         | rejectattr('name', 'equalto', storage_root_disk.stdout | trim)
         | list
       }}
@@ -61,10 +61,27 @@
   changed_when: false
   when: storage_disks | length >= 1
 
+- name: Check whether data volume group already exists
+  become: true
+  ansible.builtin.command: vgs --noheadings --options vg_name vg_data
+  register: storage_data_vg_check
+  failed_when: false
+  changed_when: false
+  when: storage_disks | length >= 1
+
+- name: Check whether log volume group already exists
+  become: true
+  ansible.builtin.command: vgs --noheadings --options vg_name vg_logs
+  register: storage_log_vg_check
+  failed_when: false
+  changed_when: false
+  when: storage_disks | length >= 2
+
 - name: Configure data disk
   when:
     - storage_enabled | bool
     - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
   block:
     - name: Set data disk and partition path
       ansible.builtin.set_fact:
@@ -78,14 +95,19 @@
       register: storage_data_signatures
       changed_when: false
 
+    - name: Wipe data disk signatures only when explicitly allowed
+      become: true
+      ansible.builtin.command:
+        argv: [wipefs, --all, --force, "{{ storage_data_disk }}"]
+      when:
+        - storage_data_signatures.stdout | trim != ''
+        - storage_allow_disk_wipe | bool
+
     - name: Refuse to modify a data disk with existing signatures
       ansible.builtin.assert:
         that:
-          - storage_data_signatures.stdout | trim == ''
-        fail_msg: >-
-          Refusing to partition {{ storage_data_disk }} because it contains
-          existing filesystem or partition signatures. Set storage_allow_disk_wipe=true
-          only after verifying that the disk can be erased.
+          - storage_data_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
+        fail_msg: "Refusing to partition {{ storage_data_disk }} because it contains existing signatures. Set storage_allow_disk_wipe=true only after verifying that the disk can be erased."
 
     - name: Create GPT partition table for data disk
       become: true
@@ -148,6 +170,7 @@
   when:
     - storage_enabled | bool
     - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
   block:
     - name: Set log disk and partition path
       ansible.builtin.set_fact:
@@ -161,13 +184,19 @@
       register: storage_log_signatures
       changed_when: false
 
+    - name: Wipe log disk signatures only when explicitly allowed
+      become: true
+      ansible.builtin.command:
+        argv: [wipefs, --all, --force, "{{ storage_log_disk }}"]
+      when:
+        - storage_log_signatures.stdout | trim != ''
+        - storage_allow_disk_wipe | bool
+
     - name: Refuse to modify a log disk with existing signatures
       ansible.builtin.assert:
         that:
-          - storage_log_signatures.stdout | trim == ''
-        fail_msg: >-
-          Refusing to partition {{ storage_log_disk }} because it contains
-          existing filesystem or partition signatures. No data was changed.
+          - storage_log_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
+        fail_msg: "Refusing to partition {{ storage_log_disk }} because it contains existing signatures. No data was changed."
 
     - name: Create GPT partition table for log disk
       become: true
@@ -248,3 +277,33 @@
       become: true
       ansible.builtin.command: systemctl daemon-reload
       changed_when: true
+
+- name: Ensure data volume is mounted on subsequent runs
+  become: true
+  ansible.posix.mount:
+    path: /mnt/data
+    src: /dev/vg_data/lv_data
+    fstype: "{{ storage_data_fstype }}"
+    opts: defaults
+    dump: "0"
+    passno: "2"
+    state: mounted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc == 0
+
+- name: Ensure log volume is mounted on subsequent runs
+  become: true
+  ansible.posix.mount:
+    path: /var/log
+    src: /dev/vg_logs/lv_varlog
+    fstype: ext4
+    opts: defaults
+    dump: "0"
+    passno: "2"
+    state: mounted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc == 0
