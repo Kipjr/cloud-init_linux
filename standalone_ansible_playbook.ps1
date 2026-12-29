@@ -27,7 +27,7 @@ function Install-DebianPackages {
     }
     if ($LASTEXITCODE -ne 0) { throw "Package installation failed." }
 }
-function Invoke-Checked { param([string]$File, [string[]]$Arguments) & $File @Arguments; if ($LASTEXITCODE -ne 0) { throw "$File failed with exit code $LASTEXITCODE" } }
+function Invoke-Checked { # Preserve native command exit codes. param([string]$File, [string[]]$Arguments) & $File @Arguments; if ($LASTEXITCODE -ne 0) { throw "$File failed with exit code $LASTEXITCODE" } }
 
 if (-not $WorkingDir) { $WorkingDir = (Get-Location).Path }
 $RepoDir = $env:CLOUD_INIT_REPO_DIR
