@@ -8,6 +8,7 @@
     that:
       - docker_type in ['rootless', 'rootfull', 'rootful', 'regular']
       - (docker_type != 'rootless') or (docker_rootless_user | length > 0)
+      - (docker_type != 'rootless') or (docker_rootless_subuid_count | int >= 65536)
     fail_msg: "docker_type must be rootless (default) or rootfull."
 
 - name: Ensure data mount is present before runtime installation
@@ -341,6 +342,32 @@
       changed_when: false
       failed_when: false
 
+    - name: Check for overlapping subordinate UID ranges
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - -F:
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - -v
+          - "start={{ docker_rootless_subuid_start }}"
+          - -v
+          - "count={{ docker_rootless_subuid_count }}"
+          - "$1 != user && $2 < start+count && start < $2+$3 { found=1 } END { exit !found }"
+          - /etc/subuid
+      register: rootless_subuid_overlap
+      changed_when: false
+      failed_when: false
+      when: rootless_subuid_check.rc != 0
+
+    - name: Refuse overlapping subordinate UID ranges
+      ansible.builtin.assert:
+        that:
+          - rootless_subuid_overlap.rc != 0
+        fail_msg: "The configured subordinate UID range overlaps another account. Set docker_rootless_subuid_start to an unused range."
+      when: rootless_subuid_check.rc != 0
+
     - name: Add rootless subordinate UID range when missing
       become: true
       ansible.builtin.lineinfile:
@@ -366,6 +393,32 @@
       register: rootless_subgid_check
       changed_when: false
       failed_when: false
+
+    - name: Check for overlapping subordinate GID ranges
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - -F:
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - -v
+          - "start={{ docker_rootless_subuid_start }}"
+          - -v
+          - "count={{ docker_rootless_subuid_count }}"
+          - "$1 != user && $2 < start+count && start < $2+$3 { found=1 } END { exit !found }"
+          - /etc/subgid
+      register: rootless_subgid_overlap
+      changed_when: false
+      failed_when: false
+      when: rootless_subgid_check.rc != 0
+
+    - name: Refuse overlapping subordinate GID ranges
+      ansible.builtin.assert:
+        that:
+          - rootless_subgid_overlap.rc != 0
+        fail_msg: "The configured subordinate GID range overlaps another account. Set docker_rootless_subuid_start to an unused range."
+      when: rootless_subgid_check.rc != 0
 
     - name: Add rootless subordinate GID range when missing
       become: true
