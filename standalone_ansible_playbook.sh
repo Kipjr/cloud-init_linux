@@ -4,11 +4,25 @@ set -Eeuo pipefail
 REPO_BRANCH="${REPO_BRANCH:-${1:-feature/debian-ansible-provisioning}}"
 GITHUB_REPO_URL="${GITHUB_REPO_URL:-${2:-https://github.com/Kipjr/cloud-init_linux.git}}"
 PLAYBOOK_NAME="${PLAYBOOK_NAME:-site.yml}"
+ANSIBLE_ARG="${3:-}"
+POSITIONAL_COUNT=$(( $# < 3 ? $# : 3 ))
+shift "$POSITIONAL_COUNT"
 CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/cloud-init_linux"
 REPO_DIR="${CLOUD_INIT_REPO_DIR:-}"
 
 log() { printf '[cloud-init_linux] %s\n' "$*"; }
 die() { log "ERROR: $*"; exit 1; }
+
+apt_install() {
+    if [[ $EUID -eq 0 ]]; then
+        apt-get update
+        apt-get install -y "$@"
+    else
+        command -v sudo >/dev/null 2>&1 || die "sudo is required to install system packages"
+        sudo apt-get update
+        sudo apt-get install -y "$@"
+    fi
+}
 
 if [[ -z "$REPO_DIR" ]]; then
     if [[ -f "$PWD/$PLAYBOOK_NAME" && -d "$PWD/.git" ]]; then
@@ -26,20 +40,13 @@ if [[ -z "$REPO_DIR" ]]; then
         log "Repository already exists at $REPO_DIR; using the downloaded checkout."
     else
         rm -rf -- "$REPO_DIR"
-        apt_install git
+        if ! command -v git >/dev/null 2>&1; then apt_install git; fi
         git clone --depth 1 --branch "$REPO_BRANCH" "$GITHUB_REPO_URL" "$REPO_DIR"
     fi
 fi
 
 [[ -f "$REPO_DIR/$PLAYBOOK_NAME" ]] || die "Playbook not found: $REPO_DIR/$PLAYBOOK_NAME"
 [[ -f "$REPO_DIR/collections/requirements.yml" ]] || die "Collection requirements file is missing."
-
-if [[ $EUID -eq 0 ]]; then
-    ANSIBLE_BECOME_ARGS=()
-else
-    command -v sudo >/dev/null 2>&1 || die "sudo is required to install Ansible dependencies"
-    ANSIBLE_BECOME_ARGS=()
-fi
 
 if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1; then
     apt_install python3 python3-venv python3-pip git
