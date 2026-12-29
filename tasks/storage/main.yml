@@ -385,7 +385,7 @@
     - storage_data_mount_check.rc != 0
     - not (docker_install | bool)
 
-- name: Stop rootless Docker before mounting data disk
+    - name: Stop rootless Docker before mounting data disk
       become: true
       become_user: "{{ docker_rootless_user | default('docker') }}"
       environment:
