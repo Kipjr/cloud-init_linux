@@ -26,7 +26,7 @@ if [[ -z "$REPO_DIR" ]]; then
         log "Repository already exists at $REPO_DIR; using the downloaded checkout."
     else
         rm -rf -- "$REPO_DIR"
-        command -v git >/dev/null 2>&1 || { command -v sudo >/dev/null 2>&1 || die "git and sudo are required"; sudo apt-get update; sudo apt-get install -y git; }
+        apt_install git
         git clone --depth 1 --branch "$REPO_BRANCH" "$GITHUB_REPO_URL" "$REPO_DIR"
     fi
 fi
@@ -42,8 +42,7 @@ else
 fi
 
 if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1; then
-    sudo apt-get update
-    sudo apt-get install -y python3 python3-venv python3-pip git
+    apt_install python3 python3-venv python3-pip git
 fi
 
 VENV_DIR="${REPO_DIR}/.venv"
