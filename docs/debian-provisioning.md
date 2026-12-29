@@ -43,6 +43,13 @@ When a dedicated log disk is provisioned, existing `/var/log` contents are copie
 
 Docker and containerd systemd units receive `RequiresMountsFor=/mnt/data`. If an additional data disk was detected but `/mnt/data` is not mounted, the Docker task fails instead of placing runtime data on the OS filesystem.
 
+Existing runtime data is copied with `rsync` when the destination is empty:
+- Rootful Docker: `/var/lib/docker` to `/mnt/data/docker`.
+- Rootless Docker: the default `~/.local/share/docker` to `/mnt/data/docker-rootless`.
+- containerd: `/var/lib/containerd` to `/mnt/data/containerd`.
+
+Migration markers make completed copies repeatable. If both source and destination contain data without a migration marker, the playbook stops. It does not merge or delete runtime data. A non-default rootless Docker data directory requires manual migration.
+
 ## Dockhand
 
 When Docker is enabled, the playbook creates the following under the Ansible connection user's home for rootful Docker, or the configured rootless user's home for rootless Docker:
