@@ -30,9 +30,17 @@
 - name: Install Docker repository dependencies
   become: true
   ansible.builtin.apt:
-    name: [ca-certificates, curl, gnupg, uidmap, dbus-user-session, slirp4netns, fuse-overlayfs, rsync]
+    name: [ca-certificates, curl, gnupg, rsync]
     state: present
     update_cache: true
+
+- name: Install rootless Docker host dependencies
+  become: true
+  ansible.builtin.apt:
+    name: [uidmap, dbus-user-session, slirp4netns, fuse-overlayfs]
+    state: present
+    update_cache: true
+  when: docker_mode == 'rootless'
 
 - name: Gather installed package facts before Docker package replacement
   become: true
@@ -128,8 +136,14 @@
       - containerd.io
       - docker-buildx-plugin
       - docker-compose-plugin
-      - docker-ce-rootless-extras
     state: present
+
+- name: Install Docker rootless extras
+  become: true
+  ansible.builtin.apt:
+    name: docker-ce-rootless-extras
+    state: present
+  when: docker_mode == 'rootless'
 
 - name: Ensure containerd data directory exists
   become: true
