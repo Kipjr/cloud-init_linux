@@ -201,7 +201,7 @@ ubtu22cis_sshd_client_alive_interval: '{{ ubtu22cis_sshd_default_client_alive_in
 ubtu22cis_sshd_client_alive_count_max: '{{ ubtu22cis_sshd_default_client_alive_count_max }}'
 ubtu22cis_sshd_login_grace_time: '{{ ubtu22cis_sshd_default_login_grace_time }}'
 ubtu22cis_sshd_max_sessions: '{{ ubtu22cis_sshd_default_max_sessions }}'
-ubtu22cis_sshd_allow_users: '{{ ansible_user_id }}'
+ubtu22cis_sshd_allow_users: '{{ ansible_facts['user_id'] }}'
 ubtu22cis_sshd_allow_groups: ""
 ubtu22cis_sshd_deny_users: ""
 ubtu22cis_sshd_deny_groups: ""
