@@ -793,8 +793,8 @@
     path: /mnt/data/dockhand
     state: directory
     owner: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
-    group: "{{ dockhand_gid if docker_mode == 'rootless' else dockhand_socket_gid }}"
-    mode: "{{ '0700' if docker_mode == 'rootless' else '0770' }}"
+    group: "{{ (docker_rootless_subuid_start | int) + 1000 if docker_mode == 'rootless' else dockhand_gid }}"
+    mode: "{{ '0770' if docker_mode == 'rootless' else '0750' }}"
   when: dockhand_install | bool
 
 - name: Write Dockhand environment file
@@ -806,10 +806,9 @@
     mode: "0600"
     content: |
       DOCKER_SOCKET={{ dockhand_socket }}
-      DOCKER_UID={{ dockhand_uid }}
-      DOCKER_GID={{ dockhand_gid }}
-      DOCKER_SOCKET_GID={{ dockhand_socket_gid if docker_mode == 'rootfull' else '' }}
-      DOCKHAND_CONTAINER_USER={{ '1001:1001' if docker_mode == 'rootfull' else '0:0' }}
+      DOCKER_SOCKET_GID={{ 0 if docker_mode == 'rootless' else dockhand_socket_gid }}
+      DOCKER_PUID={{ 1001 if docker_mode == 'rootless' else dockhand_uid }}
+      DOCKER_PGID={{ 1001 if docker_mode == 'rootless' else dockhand_gid }}
       DOCKHAND_PORT={{ dockhand_port }}
       DOCKHAND_IMAGE={{ dockhand_image }}
   when: dockhand_install | bool
@@ -827,11 +826,11 @@
           image: ${DOCKHAND_IMAGE}
           container_name: dockhand
           restart: unless-stopped
-          user: "${DOCKHAND_CONTAINER_USER}"
-          {% if docker_mode == 'rootfull' %}
           group_add:
             - "${DOCKER_SOCKET_GID}"
-          {% endif %}
+          environment:
+            PUID: "${DOCKER_PUID}"
+            PGID: "${DOCKER_PGID}"
           ports:
             - "${DOCKHAND_PORT}:3000"
           volumes:
