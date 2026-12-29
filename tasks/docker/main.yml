@@ -835,7 +835,7 @@
     state: directory
     owner: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
     group: "{{ dockhand_gid if docker_mode == 'rootless' else dockhand_gid }}"
-    mode: "{{ '0700' if docker_mode == 'rootless' else '0750' }}"
+    mode: "{{ '0770' if docker_mode == 'rootless' else '0750' }}"
   when: dockhand_install | bool
 
 - name: Write Dockhand environment file
