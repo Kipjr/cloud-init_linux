@@ -555,13 +555,55 @@
     path: /mnt/data
     src: /dev/vg_data/lv_data
     fstype: "{{ storage_data_fstype }}"
-    opts: defaults
+    opts: defaults,nofail,x-systemd.device-timeout=30s
     dump: "0"
     passno: "2"
     state: mounted
   when:
     - storage_enabled | bool
     - storage_disks | length >= 1
+
+- name: Ensure systemd-journald waits for /var/log
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/system/systemd-journald.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure systemd-journald log mount dependency
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/systemd-journald.service.d/storage.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      RequiresMountsFor=/var/log
+  notify: Reload systemd
+
+- name: Ensure rsyslog waits for /var/log
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/system/rsyslog.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure rsyslog log mount dependency
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/rsyslog.service.d/storage.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      RequiresMountsFor=/var/log
+  notify: Reload systemd
 
 - name: Check existing /var/log contents before mounting
   become: true
