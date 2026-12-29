@@ -7,7 +7,7 @@
 
 - name: Set execution context
   ansible.builtin.set_fact:
-    in_pipeline: "{{ (ansible_env.RUNNER_ENVIRONMENT | default('')) in ['github-hosted', 'self-hosted'] }}"
+    in_pipeline: "{{ (ansible_facts['env']['RUNNER_ENVIRONMENT'] | default('')) in ['github-hosted', 'self-hosted'] }}"
   changed_when: false
 
 - name: Include Debian 12 tasks
