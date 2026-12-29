@@ -293,6 +293,13 @@
         enabled: true
         state: started
 
+- name: Read Docker socket group for rootful mode
+  become: true
+  ansible.builtin.getent:
+    database: group
+    key: docker
+  when: docker_mode == 'rootfull'
+
 - name: Set Docker deployment account
   ansible.builtin.set_fact:
     dockhand_user: "{{ docker_rootless_user if docker_mode == 'rootless' else (ansible_user_id | default('root')) }}"
@@ -300,6 +307,7 @@
     dockhand_uid: "{{ docker_rootless_uid_actual if docker_mode == 'rootless' else (ansible_facts['user_uid'] | default(0)) }}"
     dockhand_gid: "{{ docker_rootless_gid_actual if docker_mode == 'rootless' else (ansible_facts['user_gid'] | default(0)) }}"
     dockhand_socket: "{{ '/run/user/' ~ docker_rootless_uid_actual ~ '/docker.sock' if docker_mode == 'rootless' else '/var/run/docker.sock' }}"
+    dockhand_socket_gid: "{{ docker_rootless_gid_actual if docker_mode == 'rootless' else (ansible_facts.getent_group.docker[1] | int) }}"
 
 - name: Ensure /mnt/data exists when no separate data disk is configured
   become: true
@@ -342,6 +350,7 @@
       DOCKER_SOCKET={{ dockhand_socket }}
       DOCKER_UID={{ dockhand_uid }}
       DOCKER_GID={{ dockhand_gid }}
+      DOCKER_SOCKET_GID={{ dockhand_socket_gid }}
       DOCKHAND_PORT={{ dockhand_port }}
       DOCKHAND_IMAGE={{ dockhand_image }}
   when: dockhand_install | bool
@@ -360,6 +369,8 @@
           container_name: dockhand
           restart: unless-stopped
           user: "${DOCKER_UID}:${DOCKER_GID}"
+          group_add:
+            - "${DOCKER_SOCKET_GID}"
           environment:
             PUID: "${DOCKER_UID}"
             PGID: "${DOCKER_GID}"
