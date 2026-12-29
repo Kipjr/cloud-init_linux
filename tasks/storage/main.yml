@@ -134,6 +134,51 @@
     - storage_disks | length >= 2
     - storage_log_vg_check.rc == 0
 
+- name: Check whether /var/log is already mounted
+  become: true
+  ansible.builtin.command: mountpoint --quiet /var/log
+  register: storage_log_mount_check
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Read current /var/log device identity
+  become: true
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --output, MAJ:MIN, --target, /var/log]
+  register: storage_current_log_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc == 0
+    - storage_log_vg_check.rc == 0
+
+- name: Read expected log logical volume identity
+  become: true
+  ansible.builtin.command:
+    argv: [lsblk, --noheadings, --output, MAJ:MIN, /dev/vg_logs/lv_varlog]
+  register: storage_expected_log_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc == 0
+    - storage_log_vg_check.rc == 0
+
+- name: Refuse to replace an unrelated /var/log filesystem
+  ansible.builtin.assert:
+    that:
+      - storage_current_log_device.stdout | trim == storage_expected_log_device.stdout | trim
+    fail_msg: "/var/log is mounted from a device other than /dev/vg_logs/lv_varlog. Refusing to hide existing logs."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc == 0
+    - storage_log_vg_check.rc == 0
+
 - name: Check whether /mnt/data is already mounted
   become: true
   ansible.builtin.command: mountpoint --quiet /mnt/data
@@ -376,52 +421,6 @@
         fstype: ext4
         dev: /dev/vg_logs/lv_varlog
 
-    - name: Create temporary log mount directory
-      become: true
-      ansible.builtin.file:
-        path: /mnt/log-disk
-        state: directory
-        mode: "0700"
-
-    - name: Mount log filesystem temporarily
-      become: true
-      ansible.posix.mount:
-        path: /mnt/log-disk
-        src: /dev/vg_logs/lv_varlog
-        fstype: ext4
-        state: ephemeral
-
-    - name: Copy existing logs to the dedicated disk
-      become: true
-      ansible.builtin.command:
-        argv: [rsync, -aHAX, --numeric-ids, /var/log/, /mnt/log-disk/]
-      changed_when: true
-
-    - name: Unmount temporary log mount
-      become: true
-      ansible.posix.mount:
-        path: /mnt/log-disk
-        state: unmounted
-
-    - name: Mount dedicated log filesystem at /var/log
-      become: true
-      ansible.posix.mount:
-        path: /var/log
-        src: /dev/vg_logs/lv_varlog
-        fstype: ext4
-        opts: defaults
-        dump: "0"
-        passno: "2"
-        state: mounted
-      notify:
-        - Restart systemd-journald
-        - Restart rsyslog
-
-    - name: Ensure systemd waits for the log mount
-      become: true
-      ansible.builtin.command: systemctl daemon-reload
-      changed_when: true
-
 - name: Ensure data mount directory exists
   become: true
   ansible.builtin.file:
@@ -508,7 +507,67 @@
     - storage_enabled | bool
     - storage_disks | length >= 1
 
-- name: Ensure log volume is mounted on subsequent runs
+- name: Check existing /var/log contents before mounting
+  become: true
+  ansible.builtin.command:
+    argv: [find, /var/log, -mindepth, "1", -maxdepth, "1", -print, -quit]
+  register: storage_existing_log_contents
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0
+
+- name: Create temporary log migration mount directory
+  become: true
+  ansible.builtin.file:
+    path: /mnt/log-disk
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Mount log volume temporarily for existing log migration
+  become: true
+  ansible.posix.mount:
+    path: /mnt/log-disk
+    src: /dev/vg_logs/lv_varlog
+    fstype: ext4
+    state: ephemeral
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Copy existing logs to the dedicated disk
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAXx, --numeric-ids, /var/log/, /mnt/log-disk/]
+  changed_when: true
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Unmount temporary log migration filesystem
+  become: true
+  ansible.posix.mount:
+    path: /mnt/log-disk
+    state: unmounted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Mount dedicated log filesystem at /var/log
   become: true
   ansible.posix.mount:
     path: /var/log
@@ -524,4 +583,3 @@
   when:
     - storage_enabled | bool
     - storage_disks | length >= 2
-    - storage_log_vg_check.rc == 0
