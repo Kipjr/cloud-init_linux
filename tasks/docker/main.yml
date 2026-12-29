@@ -801,8 +801,8 @@
 
 - name: Set Docker deployment account
   ansible.builtin.set_fact:
-    dockhand_user: "{{ docker_rootless_user if docker_mode == 'rootless' else (ansible_user_id | default('root')) }}"
-    dockhand_home: "{{ docker_rootless_home if docker_mode == 'rootless' else (ansible_env.HOME | default('/root')) }}"
+    dockhand_user: "{{ docker_rootless_user if docker_mode == 'rootless' else (ansible_facts['user_id'] | default('root')) }}"
+    dockhand_home: "{{ docker_rootless_home if docker_mode == 'rootless' else (ansible_facts['env']['HOME'] | default('/root')) }}"
     dockhand_uid: "{{ docker_rootless_uid_actual if docker_mode == 'rootless' else (ansible_facts['user_uid'] | default(0)) }}"
     dockhand_gid: "{{ docker_rootless_gid_actual if docker_mode == 'rootless' else (ansible_facts['user_gid'] | default(0)) }}"
     dockhand_socket: "{{ '/run/user/' ~ docker_rootless_uid_actual ~ '/docker.sock' if docker_mode == 'rootless' else '/var/run/docker.sock' }}"
