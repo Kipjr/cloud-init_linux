@@ -664,7 +664,7 @@ storage_allow_disk_wipe: false
 docker_install: true
 docker_type: rootless
 docker_rootless_user: docker
-docker_rootless_uid: 1000
+docker_rootless_uid: null
 docker_rootless_subuid_start: 100000
 docker_rootless_subuid_count: 65536
 docker_data_root: /mnt/data/docker
