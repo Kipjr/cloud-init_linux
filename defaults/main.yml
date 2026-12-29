@@ -662,8 +662,6 @@ storage_enabled: true
 storage_data_fstype: ext4
 storage_allow_disk_wipe: false
 docker_install: true
-docker_type: rootless
-docker_rootless_user: docker
 docker_rootless_uid: null
 docker_rootless_subuid_start: 100000
 docker_rootless_subuid_count: 65536
