@@ -40,3 +40,16 @@
     name: docker
     scope: user
     state: restarted
+
+- name: Restart systemd-journald
+  become: true
+  ansible.builtin.systemd:
+    name: systemd-journald
+    state: restarted
+
+- name: Restart rsyslog
+  become: true
+  ansible.builtin.systemd:
+    name: rsyslog
+    state: restarted
+  failed_when: false
