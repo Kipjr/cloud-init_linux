@@ -29,8 +29,8 @@
       {{
         (storage_lsblk.stdout | from_json).blockdevices
         | selectattr('type', 'equalto', 'disk')
-        | selectattr('rm', 'equalto', 0)
-        | selectattr('ro', 'equalto', 0)
+        | selectattr('rm', 'equalto', false)
+        | selectattr('ro', 'equalto', false)
         | rejectattr('name', 'equalto', storage_root_disk.stdout | trim)
         | list
       }}
