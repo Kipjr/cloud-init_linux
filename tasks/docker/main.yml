@@ -694,10 +694,10 @@
           container_name: dockhand
           restart: unless-stopped
           user: "${DOCKHAND_CONTAINER_USER}"
-{% if docker_mode == 'rootfull' %}
+          {% if docker_mode == 'rootfull' %}
           group_add:
             - "${DOCKER_SOCKET_GID}"
-{% endif %}
+          {% endif %}
           ports:
             - "${DOCKHAND_PORT}:3000"
           volumes:
