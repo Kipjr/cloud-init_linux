@@ -812,7 +812,7 @@
     path: /mnt/data/dockhand
     state: directory
     owner: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
-    group: "{{ (docker_rootless_subuid_start | int) + 1000 if docker_mode == 'rootless' else dockhand_gid }}"
+    group: "{{ (docker_rootless_subgid_start_actual | int) + 1000 if docker_mode == 'rootless' else dockhand_gid }}"
     mode: "{{ '0770' if docker_mode == 'rootless' else '0750' }}"
   when: dockhand_install | bool
 
