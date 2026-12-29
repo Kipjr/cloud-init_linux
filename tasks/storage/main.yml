@@ -1,0 +1,250 @@
+---
+- name: Detect physical block devices
+  become: true
+  ansible.builtin.command:
+    argv:
+      - lsblk
+      - --json
+      - --bytes
+      - --paths
+      - --output
+      - NAME,TYPE,RM,RO,SIZE,FSTYPE,MOUNTPOINTS
+  register: storage_lsblk
+  changed_when: false
+
+- name: Identify the physical root disk
+  become: true
+  ansible.builtin.shell: |
+    set -o pipefail
+    root_source="$(findmnt --noheadings --output SOURCE /)"
+    lsblk --noheadings --paths --inverse --output PATH "$root_source" | tail -n 1
+  args:
+    executable: /bin/bash
+  register: storage_root_disk
+  changed_when: false
+
+- name: Build eligible disk list
+  ansible.builtin.set_fact:
+    storage_disks: >-
+      {{
+        (storage_lsblk.stdout | from_json).blockdevices
+        | selectattr('type', 'equalto', 'disk')
+        | rejectattr('rm', 'equalto', true)
+        | rejectattr('ro', 'equalto', true)
+        | rejectattr('name', 'equalto', storage_root_disk.stdout | trim)
+        | list
+      }}
+
+- name: Report storage disk selection
+  ansible.builtin.debug:
+    msg:
+      - "Root disk excluded: {{ storage_root_disk.stdout | trim }}"
+      - "Eligible data disks: {{ storage_disks | map(attribute='name') | list }}"
+      - "Second physical disk is assigned to /mnt/data; third physical disk is assigned to /var/log."
+
+- name: Install LVM and filesystem tools when extra disks exist
+  become: true
+  ansible.builtin.apt:
+    name:
+      - lvm2
+      - parted
+      - xfsprogs
+      - e2fsprogs
+      - rsync
+    state: present
+    update_cache: true
+  when: storage_disks | length >= 1
+
+- name: Check LVM tooling
+  become: true
+  ansible.builtin.command: pvs --version
+  changed_when: false
+  when: storage_disks | length >= 1
+
+- name: Configure data disk
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+  block:
+    - name: Set data disk and partition path
+      ansible.builtin.set_fact:
+        storage_data_disk: "{{ storage_disks[0].name }}"
+        storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
+
+    - name: Check data disk for existing signatures
+      become: true
+      ansible.builtin.command:
+        argv: [wipefs, --no-act, "{{ storage_data_disk }}"]
+      register: storage_data_signatures
+      changed_when: false
+
+    - name: Refuse to modify a data disk with existing signatures
+      ansible.builtin.assert:
+        that:
+          - storage_data_signatures.stdout | trim == ''
+        fail_msg: >-
+          Refusing to partition {{ storage_data_disk }} because it contains
+          existing filesystem or partition signatures. Set storage_allow_disk_wipe=true
+          only after verifying that the disk can be erased.
+
+    - name: Create GPT partition table for data disk
+      become: true
+      community.general.parted:
+        device: "{{ storage_data_disk }}"
+        label: gpt
+        state: present
+
+    - name: Create data LVM partition
+      become: true
+      community.general.parted:
+        device: "{{ storage_data_disk }}"
+        number: 1
+        flags: [lvm]
+        part_start: 1MiB
+        part_end: "100%"
+        state: present
+
+    - name: Create data volume group
+      become: true
+      community.general.lvg:
+        vg: vg_data
+        pvs: "{{ storage_data_partition }}"
+
+    - name: Create data logical volume
+      become: true
+      community.general.lvol:
+        vg: vg_data
+        lv: lv_data
+        size: 100%FREE
+        shrink: false
+
+    - name: Create data filesystem
+      become: true
+      community.general.filesystem:
+        fstype: "{{ storage_data_fstype }}"
+        dev: /dev/vg_data/lv_data
+
+    - name: Create data mount directory
+      become: true
+      ansible.builtin.file:
+        path: /mnt/data
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Mount data filesystem persistently
+      become: true
+      ansible.posix.mount:
+        path: /mnt/data
+        src: /dev/vg_data/lv_data
+        fstype: "{{ storage_data_fstype }}"
+        opts: defaults
+        dump: "0"
+        passno: "2"
+        state: mounted
+
+- name: Configure dedicated log disk
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+  block:
+    - name: Set log disk and partition path
+      ansible.builtin.set_fact:
+        storage_log_disk: "{{ storage_disks[1].name }}"
+        storage_log_partition: "{{ storage_disks[1].name }}{{ 'p' if storage_disks[1].name is search('nvme|mmcblk') else '' }}1"
+
+    - name: Check log disk for existing signatures
+      become: true
+      ansible.builtin.command:
+        argv: [wipefs, --no-act, "{{ storage_log_disk }}"]
+      register: storage_log_signatures
+      changed_when: false
+
+    - name: Refuse to modify a log disk with existing signatures
+      ansible.builtin.assert:
+        that:
+          - storage_log_signatures.stdout | trim == ''
+        fail_msg: >-
+          Refusing to partition {{ storage_log_disk }} because it contains
+          existing filesystem or partition signatures. No data was changed.
+
+    - name: Create GPT partition table for log disk
+      become: true
+      community.general.parted:
+        device: "{{ storage_log_disk }}"
+        label: gpt
+        state: present
+
+    - name: Create log LVM partition
+      become: true
+      community.general.parted:
+        device: "{{ storage_log_disk }}"
+        number: 1
+        flags: [lvm]
+        part_start: 1MiB
+        part_end: "100%"
+        state: present
+
+    - name: Create log volume group
+      become: true
+      community.general.lvg:
+        vg: vg_logs
+        pvs: "{{ storage_log_partition }}"
+
+    - name: Create log logical volume
+      become: true
+      community.general.lvol:
+        vg: vg_logs
+        lv: lv_varlog
+        size: 100%FREE
+        shrink: false
+
+    - name: Create log filesystem
+      become: true
+      community.general.filesystem:
+        fstype: ext4
+        dev: /dev/vg_logs/lv_varlog
+
+    - name: Create temporary log mount directory
+      become: true
+      ansible.builtin.file:
+        path: /mnt/log-disk
+        state: directory
+        mode: "0700"
+
+    - name: Mount log filesystem temporarily
+      become: true
+      ansible.posix.mount:
+        path: /mnt/log-disk
+        src: /dev/vg_logs/lv_varlog
+        fstype: ext4
+        state: mounted
+
+    - name: Copy existing logs to the dedicated disk
+      become: true
+      ansible.builtin.command:
+        argv: [rsync, -aHAX, --numeric-ids, /var/log/, /mnt/log-disk/]
+      changed_when: true
+
+    - name: Unmount temporary log mount
+      become: true
+      ansible.posix.mount:
+        path: /mnt/log-disk
+        state: unmounted
+
+    - name: Mount dedicated log filesystem at /var/log
+      become: true
+      ansible.posix.mount:
+        path: /var/log
+        src: /dev/vg_logs/lv_varlog
+        fstype: ext4
+        opts: defaults
+        dump: "0"
+        passno: "2"
+        state: mounted
+
+    - name: Ensure systemd waits for the log mount
+      become: true
+      ansible.builtin.command: systemctl daemon-reload
+      changed_when: true
