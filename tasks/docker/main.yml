@@ -34,6 +34,15 @@
     state: present
     update_cache: true
 
+- name: Gather installed package facts before Docker package replacement
+  become: true
+  ansible.builtin.package_facts:
+    manager: auto
+
+- name: Identify conflicting distribution Docker packages
+  ansible.builtin.set_fact:
+    docker_conflicting_packages: "{{ ['docker.io', 'docker-doc', 'docker-compose', 'docker-compose-v2', 'podman-docker', 'containerd', 'runc'] | intersect(ansible_facts.packages.keys() | list) }}"
+
 - name: Create Docker apt keyring directory
   become: true
   ansible.builtin.file:
@@ -80,7 +89,9 @@
     scope: user
     state: stopped
   failed_when: false
-  when: preinstall_rootless_account.rc == 0
+  when:
+    - docker_conflicting_packages | length > 0
+    - preinstall_rootless_account.rc == 0
 
 - name: Stop existing system Docker and containerd services before package replacement
   become: true
@@ -89,6 +100,7 @@
     state: stopped
   loop: [docker.service, docker.socket, containerd.service]
   failed_when: false
+  when: docker_conflicting_packages | length > 0
 
 - name: Remove conflicting distribution Docker packages
   become: true
@@ -104,6 +116,7 @@
     state: absent
     purge: false
     autoremove: false
+  when: docker_conflicting_packages | length > 0
 
 - name: Install Docker Engine and Compose plugin
   become: true
@@ -117,14 +130,6 @@
       - docker-compose-plugin
       - docker-ce-rootless-extras
     state: present
-
-- name: Stop Docker and containerd before data migration
-  become: true
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    state: stopped
-  loop: [docker.service, docker.socket, containerd.service]
-  failed_when: false
 
 - name: Ensure containerd data directory exists
   become: true
@@ -178,6 +183,19 @@
     that:
       - containerd_legacy_data_root == containerd_root or not containerd_legacy_data.stat.exists or containerd_new_data_contents.stdout | trim == '' or containerd_migration_marker.stat.exists
     fail_msg: "Both {{ containerd_legacy_data_root }} and {{ containerd_root }} contain data. Reconcile them manually before provisioning."
+
+- name: Stop system runtimes before containerd data migration
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+  when:
+    - containerd_legacy_data_root != containerd_root
+    - containerd_legacy_data.stat.exists
+    - containerd_new_data_contents.stdout | trim == ''
+    - not containerd_migration_marker.stat.exists
 
 - name: Migrate existing containerd data
   become: true
@@ -321,6 +339,19 @@
         that:
           - docker_legacy_data_root == docker_data_root or not docker_legacy_data.stat.exists or docker_new_data_contents.stdout | trim == '' or docker_migration_marker.stat.exists
         fail_msg: "Both {{ docker_legacy_data_root }} and {{ docker_data_root }} contain data. Reconcile them manually before provisioning."
+
+    - name: Stop rootful Docker before data migration
+      become: true
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: [docker.service, docker.socket]
+      failed_when: false
+      when:
+        - docker_legacy_data_root != docker_data_root
+        - docker_legacy_data.stat.exists
+        - docker_new_data_contents.stdout | trim == ''
+        - not docker_migration_marker.stat.exists
 
     - name: Migrate existing rootful Docker data
       become: true
@@ -537,6 +568,11 @@
         scope: user
         state: stopped
       failed_when: false
+      when:
+        - docker_rootless_legacy_data_root != docker_rootless_data_root
+        - rootless_legacy_data.stat.exists | default(false)
+        - rootless_new_data_contents.stdout | default('') | trim == ''
+        - not rootless_migration_marker.stat.exists | default(false)
 
     - name: Check existing rootless Docker data
       become: true
