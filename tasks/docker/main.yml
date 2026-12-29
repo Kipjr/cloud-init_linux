@@ -72,6 +72,14 @@
       - docker-ce-rootless-extras
     state: present
 
+- name: Stop Docker and containerd before data migration
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+
 - name: Ensure containerd data directory exists
   become: true
   ansible.builtin.file:
@@ -80,6 +88,54 @@
     owner: root
     group: root
     mode: "0711"
+
+- name: Check existing containerd data
+  become: true
+  ansible.builtin.stat:
+    path: /var/lib/containerd
+  register: containerd_legacy_data
+
+- name: Check whether new containerd data root is empty
+  become: true
+  ansible.builtin.command:
+    argv: [find, "{{ containerd_root }}", -mindepth, "1", -maxdepth, "1", -print, -quit]
+  register: containerd_new_data_contents
+  changed_when: false
+
+- name: Check containerd migration marker
+  become: true
+  ansible.builtin.stat:
+    path: "{{ containerd_root }}/.cloud-init-linux-migrated"
+  register: containerd_migration_marker
+
+- name: Refuse ambiguous containerd data migration
+  ansible.builtin.assert:
+    that:
+      - not containerd_legacy_data.stat.exists or containerd_new_data_contents.stdout | trim == '' or containerd_migration_marker.stat.exists
+    fail_msg: "Both /var/lib/containerd and {{ containerd_root }} contain data. Reconcile them manually before provisioning."
+
+- name: Migrate existing containerd data
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAXx, --numeric-ids, /var/lib/containerd/, "{{ containerd_root }}/"]
+  when:
+    - containerd_legacy_data.stat.exists
+    - containerd_new_data_contents.stdout | trim == ''
+    - not containerd_migration_marker.stat.exists
+  changed_when: true
+
+- name: Mark containerd data migration complete
+  become: true
+  ansible.builtin.file:
+    path: "{{ containerd_root }}/.cloud-init-linux-migrated"
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - containerd_legacy_data.stat.exists
+    - containerd_new_data_contents.stdout | trim == ''
+    - not containerd_migration_marker.stat.exists
 
 - name: Configure containerd data root
   become: true
@@ -113,6 +169,32 @@
     - Reload systemd
     - Restart containerd
 
+- name: Disable the rootless daemon when rootful Docker is selected
+  become: true
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ docker_rootless_user }}"]
+  register: existing_rootless_account
+  changed_when: false
+  failed_when: false
+  when: docker_mode == 'rootfull'
+
+- name: Stop and disable an existing rootless Docker user service
+  become: true
+  become_user: "{{ docker_rootless_user }}"
+  environment:
+    HOME: "{{ existing_rootless_account.stdout.split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ existing_rootless_account.stdout.split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ existing_rootless_account.stdout.split(':')[2] }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    enabled: false
+    state: stopped
+  failed_when: false
+  when:
+    - docker_mode == 'rootfull'
+    - existing_rootless_account.rc == 0
+
 - name: Configure rootful Docker
   when: docker_mode == 'rootfull'
   block:
@@ -124,6 +206,54 @@
         owner: root
         group: root
         mode: "0711"
+
+    - name: Check existing rootful Docker data
+      become: true
+      ansible.builtin.stat:
+        path: /var/lib/docker
+      register: docker_legacy_data
+
+    - name: Check whether rootful Docker data root is empty
+      become: true
+      ansible.builtin.command:
+        argv: [find, "{{ docker_data_root }}", -mindepth, "1", -maxdepth, "1", -print, -quit]
+      register: docker_new_data_contents
+      changed_when: false
+
+    - name: Check rootful Docker migration marker
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_data_root }}/.cloud-init-linux-migrated"
+      register: docker_migration_marker
+
+    - name: Refuse ambiguous rootful Docker data migration
+      ansible.builtin.assert:
+        that:
+          - not docker_legacy_data.stat.exists or docker_new_data_contents.stdout | trim == '' or docker_migration_marker.stat.exists
+        fail_msg: "Both /var/lib/docker and {{ docker_data_root }} contain data. Reconcile them manually before provisioning."
+
+    - name: Migrate existing rootful Docker data
+      become: true
+      ansible.builtin.command:
+        argv: [rsync, -aHAXx, --numeric-ids, /var/lib/docker/, "{{ docker_data_root }}/"]
+      when:
+        - docker_legacy_data.stat.exists
+        - docker_new_data_contents.stdout | trim == ''
+        - not docker_migration_marker.stat.exists
+      changed_when: true
+
+    - name: Mark rootful Docker data migration complete
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_data_root }}/.cloud-init-linux-migrated"
+        state: touch
+        owner: root
+        group: root
+        mode: "0600"
+      when:
+        - docker_legacy_data.stat.exists
+        - docker_new_data_contents.stdout | trim == ''
+        - not docker_migration_marker.stat.exists
 
     - name: Configure rootful Docker daemon
       become: true
@@ -201,6 +331,68 @@
       loop:
         - { path: /etc/subuid }
         - { path: /etc/subgid }
+
+
+    - name: Stop an existing rootless Docker user service before data migration
+      become: true
+      become_user: "{{ docker_rootless_user }}"
+      environment:
+        HOME: "{{ docker_rootless_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+      ansible.builtin.systemd:
+        name: docker
+        scope: user
+        state: stopped
+      failed_when: false
+
+    - name: Check existing rootless Docker data
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_rootless_home }}/.local/share/docker"
+      register: rootless_legacy_data
+
+    - name: Check whether rootless Docker data root is empty
+      become: true
+      ansible.builtin.command:
+        argv: [find, "{{ docker_rootless_data_root }}", -mindepth, "1", -maxdepth, "1", -print, -quit]
+      register: rootless_new_data_contents
+      changed_when: false
+
+    - name: Check rootless Docker migration marker
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_rootless_data_root }}/.cloud-init-linux-migrated"
+      register: rootless_migration_marker
+
+    - name: Refuse ambiguous rootless Docker data migration
+      ansible.builtin.assert:
+        that:
+          - not rootless_legacy_data.stat.exists or rootless_new_data_contents.stdout | trim == '' or rootless_migration_marker.stat.exists
+        fail_msg: "Both the default rootless Docker data directory and {{ docker_rootless_data_root }} contain data. Reconcile them manually before provisioning."
+
+    - name: Migrate existing rootless Docker data
+      become: true
+      ansible.builtin.command:
+        argv: [rsync, -aHAXx, --numeric-ids, "{{ docker_rootless_home }}/.local/share/docker/", "{{ docker_rootless_data_root }}/"]
+      when:
+        - rootless_legacy_data.stat.exists
+        - rootless_new_data_contents.stdout | trim == ''
+        - not rootless_migration_marker.stat.exists
+      changed_when: true
+
+    - name: Mark rootless Docker data migration complete
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_data_root }}/.cloud-init-linux-migrated"
+        state: touch
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_rootless_gid_actual }}"
+        mode: "0600"
+      when:
+        - rootless_legacy_data.stat.exists
+        - rootless_new_data_contents.stdout | trim == ''
+        - not rootless_migration_marker.stat.exists
 
     - name: Ensure rootless data directory exists
       become: true
