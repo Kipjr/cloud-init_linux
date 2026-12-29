@@ -72,13 +72,17 @@
       - rsync
     state: present
     update_cache: true
-  when: storage_disks | length >= 1
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
 
 - name: Check LVM tooling
   become: true
   ansible.builtin.command: pvs --version
   changed_when: false
-  when: storage_disks | length >= 1
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
 
 - name: Check whether data volume group already exists
   become: true
@@ -117,6 +121,7 @@
       - storage_data_pv_check.stdout | trim == storage_data_partition
     fail_msg: "vg_data is not backed only by the selected second disk {{ storage_data_partition }}. Review the existing LVM layout manually."
   when:
+    - storage_enabled | bool
     - storage_disks | length >= 1
     - storage_data_vg_check.rc == 0
 
@@ -137,6 +142,7 @@
       - storage_log_pv_check.stdout | trim == storage_log_partition
     fail_msg: "vg_logs is not backed only by the selected third disk {{ storage_log_partition }}. Review the existing LVM layout manually."
   when:
+    - storage_enabled | bool
     - storage_disks | length >= 2
     - storage_log_vg_check.rc == 0
 
