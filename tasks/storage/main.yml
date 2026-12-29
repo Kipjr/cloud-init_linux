@@ -571,6 +571,9 @@
     owner: root
     group: root
     mode: "0755"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
 
 - name: Configure systemd-journald log mount dependency
   become: true
@@ -583,6 +586,9 @@
       [Unit]
       RequiresMountsFor=/var/log
   notify: Reload systemd
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
 
 - name: Ensure rsyslog waits for /var/log
   become: true
@@ -592,6 +598,9 @@
     owner: root
     group: root
     mode: "0755"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
 
 - name: Configure rsyslog log mount dependency
   become: true
@@ -604,6 +613,9 @@
       [Unit]
       RequiresMountsFor=/var/log
   notify: Reload systemd
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
 
 - name: Check existing /var/log contents before mounting
   become: true
