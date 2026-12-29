@@ -58,7 +58,7 @@ if [[ -f roles/requirements.yml ]]; then ansible-galaxy role install -r roles/re
 
 EXTRA_ARGS=()
 if [[ -n "${ANSIBLE_EXTRA_ARGS:-}" ]]; then read -r -a EXTRA_ARGS <<< "$ANSIBLE_EXTRA_ARGS"; fi
-if [[ -n "${3:-}" ]]; then read -r -a CLI_EXTRA_ARGS <<< "$3"; EXTRA_ARGS+=("${CLI_EXTRA_ARGS[@]}"); fi
+if [[ -n "$ANSIBLE_ARG" ]]; then read -r -a CLI_EXTRA_ARGS <<< "$ANSIBLE_ARG"; EXTRA_ARGS+=("${CLI_EXTRA_ARGS[@]}"); fi
 
 log "Executing $PLAYBOOK_NAME from $REPO_DIR"
 exec ansible-playbook -i inventory "$PLAYBOOK_NAME" "${EXTRA_ARGS[@]}" "$@"
