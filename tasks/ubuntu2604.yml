@@ -1,34 +1,34 @@
 ---
-- name: Ubuntu 22.04 specific task
+- name: Ubuntu 26.04 specific task
   ansible.builtin.debug:
-    msg: "Running tasks for Ubuntu 22.04"
+    msg: "Running tasks for Ubuntu 26.04"
 
 - name: Disk Configuration
-  when: ubtu22_run_task_disk
+  when: ubtu26_run_task_disk
   ansible.builtin.import_tasks: disk/main.yml
   tags:
     - disk
 
 - name: Packages
-  when: ubtu22_run_task_packages
+  when: ubtu26_run_task_packages
   ansible.builtin.import_tasks: packages/main.yml
   tags:
     - packages
 
 - name: Docker
-  when: ubtu22_run_task_docker and docker_install | bool
+  when: ubtu26_run_task_docker and docker_install | bool
   ansible.builtin.import_tasks: docker/main.yml
   tags:
     - docker
 
 - name: Configuration
-  when: ubtu22_run_task_configuration
+  when: ubtu26_run_task_configuration
   ansible.builtin.import_tasks: configuration/main.yml
   tags:
     - configure
 
 - name: Security
-  when: ubtu22_run_task_security
+  when: ubtu26_run_task_security
   ansible.builtin.import_tasks: security/main.yml
   tags:
     - security
