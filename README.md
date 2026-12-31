@@ -3,13 +3,13 @@
 
 Cloud-Init for
 
-`Ubuntu 24.04 LTS 	Noble Numbat (trixie 13)`
+`Ubuntu 24.04 LTS`
 
-`Ubuntu 22.04 LTS 	Jammy Jellyfish (bookworm 12)`
+`Ubuntu 26.04 LTS`
 
 `Debian 12 (bookworm)`
 
-_~Debian 13 (trixie)~ - When available on ansible-lockdown.._
+`Debian 13 (trixie)`
 
 # Usage
 
@@ -24,16 +24,6 @@ _~Debian 13 (trixie)~ - When available on ansible-lockdown.._
   "portainer_agent": true,
   "portainer_host": true,
 
-  "ubtu22_vm": true,
-  "ubtu22_run_task_disk": true,
-  "ubtu22_run_task_packages": true,
-  "ubtu22_pkg_webmin": true,
-  "ubtu22_pkg_snmp": true,
-  "ubtu22_run_task_docker": true,
-  "ubtu22_run_task_configuration": true,
-  "ubtu22_run_task_security": true,
-  "ubtu22_runcis": false,
-
   "ubtu24_vm": true,
   "ubtu24_run_task_disk": true,
   "ubtu24_run_task_packages": true,
@@ -43,7 +33,17 @@ _~Debian 13 (trixie)~ - When available on ansible-lockdown.._
   "ubtu24_run_task_configuration": true,
   "ubtu24_run_task_security": true,
   "ubtu24_runcis": false,
-
+  
+  "ubtu26_vm": true,
+  "ubtu26_run_task_disk": true,
+  "ubtu26_run_task_packages": true,
+  "ubtu26_pkg_webmin": true,
+  "ubtu26_pkg_snmp": true,
+  "ubtu26_run_task_docker": true
+  "ubtu26_run_task_configuration": true,
+  "ubtu26_run_task_security": true,
+  "ubtu26_runcis": false,
+  
   "deb12_vm": true,
   "deb12_run_task_disk": true,
   "deb12_run_task_packages": true,
@@ -53,6 +53,16 @@ _~Debian 13 (trixie)~ - When available on ansible-lockdown.._
   "deb12_run_task_configuration": true,
   "deb12_run_task_security": true,
   "deb12_runcis": false
+
+  "deb13_vm": true,
+  "deb13_run_task_disk": true,
+  "deb13_run_task_packages": true,
+  "deb13_pkg_webmin": true,
+  "deb13_pkg_snmp": true,
+  "deb13_run_task_docker": true
+  "deb13_run_task_configuration": true,
+  "deb13_run_task_security": true,
+  "deb13_runcis": false
 
 }
 ```
@@ -64,10 +74,8 @@ _~Debian 13 (trixie)~ - When available on ansible-lockdown.._
 - Build template
   - Do stuff..
   - Use as base image:
-    - `https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img`
     - `https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img`
     - Resize image:
-      - `qemu-img resize jammy-server-cloudimg-amd64.img 8G`
       - `qemu-img resize noble-server-cloudimg-amd64.img 8G`
 - Execute somewhere `./proxmox/new_ci-config.sh`
 - Store 'ci-config-userdata.yaml' in Proxmox Snippets
@@ -93,9 +101,9 @@ _~Debian 13 (trixie)~ - When available on ansible-lockdown.._
 
 
 
-# Debian provisioning (new)
+# Debian provisioning
 
-Debian 12 and Debian 13 provisioning includes LVM-backed data/log disks, rootless or rootful Docker, containerd data relocation and Dockhand deployment. Bash and PowerShell 7 bootstrap scripts reuse an existing checkout or clone the selected branch before running the central Ansible playbook.
+Debian 13 provisioning includes LVM-backed data/log disks, rootless or rootful Docker, containerd data relocation and Dockhand deployment. Bash and PowerShell 7 bootstrap scripts reuse an existing checkout or clone the selected branch before running the central Ansible playbook.
 
 See [Debian provisioning documentation](docs/debian-provisioning.md) for variables, disk safety, Semaphore setup and standalone commands.
 
