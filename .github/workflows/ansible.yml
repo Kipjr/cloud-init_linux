@@ -16,16 +16,6 @@ on:
         required: true
         default: false
         type: boolean
-      runner:
-        description: "Runner Image"
-        required: true    
-        type: choice
-        default: "ubuntu-latest"
-        options:
-          - ubuntu-latest
-          - ubuntu-22.04
-          - ubuntu-22.04-arm
-          - ubuntu-24.04-arm
 
       ansible_verbose:
         description: "Verbose mode"
@@ -34,7 +24,7 @@ on:
         type: boolean
 jobs:
   lint:
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     outputs:
       lint_success: ${{ steps.lint_check.outputs.lint_success }}
       python-version: ${{ matrix.python-version }}
@@ -108,7 +98,7 @@ jobs:
   playbook:
     needs: lint
     if: ${{ inputs.run_playbook == true }}
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
