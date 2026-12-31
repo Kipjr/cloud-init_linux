@@ -7,7 +7,7 @@
 
 - name: Set execution context
   ansible.builtin.set_fact:
-    in_pipeline: "{{ (ansible_facts['env']['RUNNER_ENVIRONMENT'] | default('')) in ['github-hosted', 'self-hosted'] }}"
+    in_pipeline: "{{ (ansible_env['RUNNER_ENVIRONMENT'] | default('')) in ['github-hosted', 'self-hosted'] }}"
   changed_when: false
 
 - name: Include Debian 12 tasks
@@ -22,19 +22,19 @@
     - ansible_facts['distribution'] == 'Debian'
     - ansible_facts['distribution_major_version'] == '13'
 
-- name: Include Ubuntu 22.04 tasks
-  ansible.builtin.include_tasks: ubuntu2204.yml
-  when:
-    - ansible_facts['distribution'] == 'Ubuntu'
-    - ansible_facts['distribution_version'] == '22.04'
-
 - name: Include Ubuntu 24.04 tasks
   ansible.builtin.include_tasks: ubuntu2404.yml
   when:
     - ansible_facts['distribution'] == 'Ubuntu'
     - ansible_facts['distribution_version'] == '24.04'
 
+- name: Include Ubuntu 26.04 tasks
+  ansible.builtin.include_tasks: ubuntu2604.yml
+  when:
+    - ansible_facts['distribution'] == 'Ubuntu'
+    - ansible_facts['distribution_version'] == '26.04'
+
 - name: Reject unsupported operating systems
   ansible.builtin.assert:
     that: ansible_facts['distribution'] in ['Debian', 'Ubuntu']
-    fail_msg: "Supported operating systems are Debian 12/13 and Ubuntu 22.04/24.04."
+    fail_msg: "Supported operating systems are Debian 12/13 and Ubuntu 24.04/26.04."
