@@ -1,181 +1,97 @@
 ---
-- name: Ensure all repos are up to date
+- name: Install SSH and audit security packages
   become: true
   ansible.builtin.apt:
-    update_cache: true
-    
-- name: Download git ssh-audit
-  ansible.builtin.git:
-    repo: 'https://github.com/jtesta/ssh-audit.git'
-    dest: /tmp/ssh-audit
-    
-- name: Execute SSH Audit
-  become: true
-  changed_when: true
-  ansible.builtin.shell: |
-    python3 /tmp/ssh-audit/ssh-audit.py localhost | tee "/home/{{ ansible_facts['user_id'] }}/ssh-audit.log"
-
-- name: Install required security packages
-  become: true
-  ansible.builtin.apt:
-    name:
-      - pkg-config
-      - libpam-pwquality
-      - auditd
-      - apparmor-utils
-      - audispd-plugins
+    name: [openssh-server, auditd, audispd-plugins, libpam-pwquality, apparmor, apparmor-utils]
     state: present
+    update_cache: true
 
-- name: Apply CIS-remediation for Ubuntu 24.04
-  when: ubtu24_runcis
-  ansible.builtin.include_role:
-    name: ansible-lockdown.ubuntu24-cis
-    apply:
-      vars:
-        ansible_become: true
-        ansible_become_user: "root"
-        ansible_become_method: "sudo"
-        ### Auditing
-        setup_audit: true
-        run_audit: true
-        audit_only: false
-        ubtu24cis_level_2: false
+- name: Configure SSH daemon hardening
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/99-cloud-init-linux-hardening.conf
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      PermitRootLogin {{ ssh_permit_root_login }}
+      PubkeyAuthentication yes
+      PasswordAuthentication {{ ssh_password_authentication | bool | lower }}
+      KbdInteractiveAuthentication no
+      AuthenticationMethods publickey
+      PermitEmptyPasswords no
+      X11Forwarding no
+      AllowTcpForwarding no
+      AllowAgentForwarding no
+      PermitTunnel no
+      MaxAuthTries 3
+      MaxSessions 5
+      LoginGraceTime 30
+      ClientAliveInterval 300
+      ClientAliveCountMax 2
+      LogLevel VERBOSE
+      UsePAM yes
+  notify: Validate and restart SSH
 
-          # Do not use boot password
-        ubtu24cis_ask_passwd_to_boot: false
-        # ubtu24cis_rule_1_4_3: false
-          # Do not patch UFW to do default deny
-        # ubtu24cis_rule_3_5_1_7: false
-          # Takes alot of time: Ensure no unowned files or directories exist | Set unowned files/directories to configured owner
-        # ubtu24cis_rule_6_1_10: false
-          # Takes alot of time: Ensure no ungrouped files or directories exist | Get ungrouped files or directories
-        # ubtu24cis_rule_6_1_11: false
-          # Takes alot of time: Audit SUID executables | Find SUID executables
-        # ubtu24cis_rule_6_1_12: false
-         # Takes alot of time: Audit SGID executables | Find SGID executables
-        # ubtu24cis_rule_6_1_13: false
+- name: Ensure SSH service is enabled
+  become: true
+  ansible.builtin.service:
+    name: ssh
+    enabled: true
+    state: started
 
-        ###
-        ### Generic
-        ###
-        ubtu24cis_snmp_server: true
-        ubtu24cis_nfs_server: false
-        ubtu24cis_nfs_client: false
-        ubtu24cis_remote_log_server: "127.0.0.1"
-        ubtu24cis_sshd_allow_users: "{{ ansible_facts['user_id'] }}"
+- name: Verify the administration account has SSH public keys
+  become: true
+  ansible.builtin.stat:
+    path: "/home/{{ admin_username }}/.ssh/authorized_keys"
+  register: admin_authorized_keys_stat
 
-- name: Apply CIS-remediation for Ubuntu 26.04
-  when: ubtu26_runcis
-  ansible.builtin.include_role:
-    name: ansible-lockdown.ubuntu26-cis
-    apply:
-      vars:
-        ansible_become: true
-        ansible_become_user: "root"
-        ansible_become_method: "sudo"
-        ### Auditing
-        setup_audit: true
-        run_audit: true
-        audit_only: false
-        ubtu26cis_level_2: false
+- name: Refuse SSH hardening without an administration public key
+  ansible.builtin.assert:
+    that:
+      - admin_authorized_keys_stat.stat.exists
+    fail_msg: "No SSH public key exists for {{ admin_username }}. Supply admin_ssh_authorized_keys or provision a key before applying SSH hardening."
 
-          # Do not use boot password
-        ubtu26cis_ask_passwd_to_boot: false
-        ubtu26cis_rule_1_4_3: false
-          # Do not patch UFW to do default deny
-        ubtu26cis_rule_3_5_1_7: false
-          # Takes alot of time: Ensure no unowned files or directories exist | Set unowned files/directories to configured owner
-        ubtu26cis_rule_6_1_10: false
-          # Takes alot of time: Ensure no ungrouped files or directories exist | Get ungrouped files or directories
-        ubtu26cis_rule_6_1_11: false
-          # Takes alot of time: Audit SUID executables | Find SUID executables
-        ubtu26cis_rule_6_1_12: false
-         # Takes alot of time: Audit SGID executables | Find SGID executables
-        ubtu26cis_rule_6_1_13: false
-
-        ###
-        ### Generic
-        ###
-        ubtu26cis_snmp_server: true
-        ubtu26cis_nfs_server: false
-        ubtu26cis_nfs_client: false
-        ubtu26cis_remote_log_server: "127.0.0.1"
-        ubtu26cis_sshd_allow_users: "{{ ansible_facts['user_id'] }}"
-
-- name: Apply CIS-remediation for Debian 12
-  when: deb12_runcis
+- name: Apply CIS Level 1 baseline for Debian 12
+  become: true
   ansible.builtin.include_role:
     name: ansible-lockdown.deb12-cis
-    apply:
-      vars:
-        ansible_become: true
-        ansible_become_user: "root"
-        ansible_become_method: "sudo"
-        ### Auditing
-        setup_audit: true
-        run_audit: true
-        audit_only: false
-        deb12cis_level_2: false
+  vars:
+    deb12cis_level_1: true
+    deb12cis_level_2: false
+    deb12cis_disruption_high: false
+    deb12cis_remote_log_server: "{{ remote_syslog_server | default('') }}"
+  when: cis_l1_enabled | bool and ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '12'
 
-          # Do not use boot password
-        deb12cis_ask_passwd_to_boot: false
-        # deb12cis_rule_1_4_3: false
-          # Do not patch UFW to do default deny
-        # deb12cis_rule_3_5_1_7: false
-          # Takes alot of time: Ensure no unowned files or directories exist | Set unowned files/directories to configured owner
-        # deb12cis_rule_6_1_10: false
-          # Takes alot of time: Ensure no ungrouped files or directories exist | Get ungrouped files or directories
-        # deb12cis_rule_6_1_11: false
-          # Takes alot of time: Audit SUID executables | Find SUID executables
-        # deb12cis_rule_6_1_12: false
-         # Takes alot of time: Audit SGID executables | Find SGID executables
-        # deb12cis_rule_6_1_13: false
-
-        ###
-        ### Generic
-        ###
-        deb12cis_snmp_server: true
-        deb12cis_nfs_server: false
-        deb12cis_nfs_client: false
-        deb12cis_remote_log_server: "127.0.0.1"
-        deb12cis_sshd_allow_users: "{{ ansible_facts['user_id'] }}"
-
-
-- name: Apply CIS-remediation for Debian 13
-  when: deb13_runcis
+- name: Apply CIS Level 1 baseline for Debian 13
+  become: true
   ansible.builtin.include_role:
     name: ansible-lockdown.deb13-cis
-    apply:
-      vars:
-        ansible_become: true
-        ansible_become_user: "root"
-        ansible_become_method: "sudo"
-        ### Auditing
-        setup_audit: true
-        run_audit: true
-        audit_only: false
-        deb13cis_level_2: false
+  vars:
+    deb13cis_level_1: true
+    deb13cis_level_2: false
+    deb13cis_disruption_high: false
+    deb13cis_remote_log_server: "{{ remote_syslog_server | default('') }}"
+  when: cis_l1_enabled | bool and ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '13'
 
-          # Do not use boot password
-        deb13cis_ask_passwd_to_boot: false
-        # deb13cis_rule_1_4_3: false
-          # Do not patch UFW to do default deny
-        # deb13cis_rule_3_5_1_7: false
-          # Takes alot of time: Ensure no unowned files or directories exist | Set unowned files/directories to configured owner
-        # deb13cis_rule_6_1_10: false
-          # Takes alot of time: Ensure no ungrouped files or directories exist | Get ungrouped files or directories
-        # deb13cis_rule_6_1_11: false
-          # Takes alot of time: Audit SUID executables | Find SUID executables
-        # deb13cis_rule_6_1_12: false
-         # Takes alot of time: Audit SGID executables | Find SGID executables
-        # deb13cis_rule_6_1_13: false
+- name: Apply CIS Level 1 baseline for Ubuntu 24.04
+  become: true
+  ansible.builtin.include_role:
+    name: ansible-lockdown.ubuntu24-cis
+  vars:
+    ubtu24cis_level_1: true
+    ubtu24cis_level_2: false
+    ubtu24cis_disruption_high: false
+    ubtu24cis_remote_log_server: "{{ remote_syslog_server | default('') }}"
+  when: cis_l1_enabled | bool and ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] == '24.04'
 
-
-        ###
-        ### Generic
-        ###
-        deb13cis_snmp_server: true
-        deb13cis_nfs_server: false
-        deb13cis_nfs_client: false
-        deb13cis_remote_log_server: "127.0.0.1"
-        deb13cis_sshd_allow_users: "{{ ansible_facts['user_id'] }}"
+- name: Apply CIS Level 1 baseline for Ubuntu 26.04
+  become: true
+  ansible.builtin.include_role:
+    name: ansible-lockdown.ubuntu26-cis
+  vars:
+    ubtu26cis_level_1: true
+    ubtu26cis_level_2: false
+    ubtu26cis_disruption_high: false
+    ubtu26cis_remote_log_server: "{{ remote_syslog_server | default('') }}"
+  when: cis_l1_enabled | bool and ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] == '26.04'

@@ -1,29 +1,29 @@
 ---
-- name: Debian 13 specific tasks
-  ansible.builtin.debug:
-    msg: "Running tasks for Debian 13"
-
-- name: Configure storage
-  when: deb13_run_task_disk | bool
+- name: Configure network with Netplan
+  ansible.builtin.import_tasks: network/main.yml
+  tags: [network]
+- name: Provision dedicated storage
   ansible.builtin.import_tasks: storage/main.yml
-  tags: [storage, disk]
-
-- name: Install packages
-  when: deb13_run_task_packages | bool
+  tags: [storage]
+- name: Create administration and Docker accounts
+  ansible.builtin.import_tasks: accounts/main.yml
+  tags: [accounts]
+- name: Install system packages and Microsoft Defender
   ansible.builtin.import_tasks: packages/main.yml
   tags: [packages]
-
 - name: Configure Docker and containerd
-  when: deb13_run_task_docker | bool and docker_install | bool
   ansible.builtin.import_tasks: docker/main.yml
+  when: docker_install | bool
   tags: [docker]
-
-- name: Configure system
-  when: deb13_run_task_configuration | bool
-  ansible.builtin.import_tasks: configuration/main.yml
-  tags: [configure]
-
-- name: Configure security
-  when: deb13_run_task_security | bool
+- name: Configure remote system logging
+  ansible.builtin.import_tasks: logging/main.yml
+  tags: [logging]
+- name: Configure automatic security updates
+  ansible.builtin.import_tasks: updates/main.yml
+  tags: [updates]
+- name: Apply SSH and CIS security baseline
   ansible.builtin.import_tasks: security/main.yml
   tags: [security]
+- name: Configure system settings
+  ansible.builtin.import_tasks: configuration/main.yml
+  tags: [configuration]

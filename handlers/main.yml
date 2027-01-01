@@ -4,52 +4,56 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
-- name: Restart containerd
-  become: true
-  ansible.builtin.systemd:
-    name: containerd
-    enabled: true
-    state: restarted
-
 - name: Restart Docker
   become: true
-  ansible.builtin.systemd:
+  ansible.builtin.service:
     name: docker
-    enabled: true
+    state: restarted
+
+- name: Restart containerd
+  become: true
+  ansible.builtin.service:
+    name: containerd
+    state: restarted
+
+- name: Restart rsyslog
+  become: true
+  ansible.builtin.service:
+    name: rsyslog
+    state: restarted
+
+- name: Apply Netplan
+  become: true
+  ansible.builtin.command: netplan apply
+
+- name: Validate and restart SSH
+  become: true
+  ansible.builtin.command: sshd -t
+  notify: Restart SSH
+
+- name: Restart SSH
+  become: true
+  ansible.builtin.service:
+    name: ssh
     state: restarted
 
 - name: Reload rootless Docker systemd
   become: true
   become_user: "{{ docker_rootless_user }}"
   environment:
-    HOME: "{{ docker_rootless_home }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
-  ansible.builtin.systemd:
-    scope: user
-    daemon_reload: true
+    HOME: "/home/{{ docker_rootless_user }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid }}/bus"
+  ansible.builtin.command: systemctl --user daemon-reload
 
 - name: Restart rootless Docker
   become: true
   become_user: "{{ docker_rootless_user }}"
   environment:
-    HOME: "{{ docker_rootless_home }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+    HOME: "/home/{{ docker_rootless_user }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid }}/bus"
   ansible.builtin.systemd:
     name: docker
     scope: user
     state: restarted
-
-- name: Restart systemd-journald
-  become: true
-  ansible.builtin.systemd:
-    name: systemd-journald
-    state: restarted
-
-- name: Restart rsyslog
-  become: true
-  ansible.builtin.systemd:
-    name: rsyslog
-    state: restarted
-  failed_when: false

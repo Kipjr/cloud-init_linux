@@ -1,10 +1,14 @@
 ---
-- name: Validate Debian provisioning task syntax
+- name: Validate category task syntax
   hosts: all
   gather_facts: false
   tasks:
-    - name: Parse Debian storage provisioning
-      ansible.builtin.import_tasks: ../tasks/storage/main.yml
-
-    - name: Parse Docker and Dockhand provisioning
-      ansible.builtin.import_tasks: ../tasks/docker/main.yml
+    - ansible.builtin.import_tasks: ../tasks/network/main.yml
+    - ansible.builtin.import_tasks: ../tasks/storage/main.yml
+    - ansible.builtin.import_tasks: ../tasks/accounts/main.yml
+    - ansible.builtin.import_tasks: ../tasks/packages/main.yml
+    - ansible.builtin.import_tasks: ../tasks/docker/main.yml
+    - ansible.builtin.import_tasks: ../tasks/logging/main.yml
+    - ansible.builtin.import_tasks: ../tasks/updates/main.yml
+    - ansible.builtin.import_tasks: ../tasks/security/main.yml
+    - ansible.builtin.import_tasks: ../tasks/configuration/main.yml

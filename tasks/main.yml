@@ -7,34 +7,28 @@
 
 - name: Set execution context
   ansible.builtin.set_fact:
-    in_pipeline: "{{ (ansible_env['RUNNER_ENVIRONMENT'] | default('')) in ['github-hosted', 'self-hosted'] }}"
+    in_pipeline: "{{ (ansible_facts['env']['RUNNER_ENVIRONMENT'] | default('')) in ['github-hosted', 'self-hosted'] }}"
   changed_when: false
 
+- name: Validate supported operating system and release
+  ansible.builtin.assert:
+    that:
+      - (ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] in ['12', '13']) or
+        (ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] in ['24.04', '26.04'])
+    fail_msg: "Supported operating systems: Debian 12/13 and Ubuntu 24.04/26.04. No other release is supported."
+
 - name: Include Debian 12 tasks
-  ansible.builtin.include_tasks: debian12.yml
-  when:
-    - ansible_facts['distribution'] == 'Debian'
-    - ansible_facts['distribution_major_version'] == '12'
+  ansible.builtin.import_tasks: debian12.yml
+  when: ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '12'
 
 - name: Include Debian 13 tasks
-  ansible.builtin.include_tasks: debian13.yml
-  when:
-    - ansible_facts['distribution'] == 'Debian'
-    - ansible_facts['distribution_major_version'] == '13'
+  ansible.builtin.import_tasks: debian13.yml
+  when: ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '13'
 
 - name: Include Ubuntu 24.04 tasks
-  ansible.builtin.include_tasks: ubuntu2404.yml
-  when:
-    - ansible_facts['distribution'] == 'Ubuntu'
-    - ansible_facts['distribution_version'] == '24.04'
+  ansible.builtin.import_tasks: ubuntu2404.yml
+  when: ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] == '24.04'
 
 - name: Include Ubuntu 26.04 tasks
-  ansible.builtin.include_tasks: ubuntu2604.yml
-  when:
-    - ansible_facts['distribution'] == 'Ubuntu'
-    - ansible_facts['distribution_version'] == '26.04'
-
-- name: Reject unsupported operating systems
-  ansible.builtin.assert:
-    that: ansible_facts['distribution'] in ['Debian', 'Ubuntu']
-    fail_msg: "Supported operating systems are Debian 12/13 and Ubuntu 24.04/26.04."
+  ansible.builtin.import_tasks: ubuntu2604.yml
+  when: ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] == '26.04'

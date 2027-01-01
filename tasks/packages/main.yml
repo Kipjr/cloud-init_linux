@@ -2,7 +2,7 @@
 - name: Set Microsoft repo variables (Debian / Ubuntu only)
   when:
     - ansible_facts['architecture'] in ['amd64', 'x86_64']
-    - pkg_pwsh
+    - pkg_pwsh or mdatp_install
   register: msprod_repo_var
   ansible.builtin.set_fact:
     ms_base: "https://packages.microsoft.com/config"
@@ -18,7 +18,7 @@
 
 - name: Download Microsoft repository package
   when:
-    - pkg_pwsh
+    - pkg_pwsh or mdatp_install
     - msprod_repo_var is succeeded
   register: msprod
   ansible.builtin.get_url:
@@ -31,7 +31,7 @@
   become: true
   register: msprod_repo
   when:
-    - pkg_pwsh
+    - pkg_pwsh or mdatp_install
     - msprod is succeeded
   ansible.builtin.apt:
     deb: "/tmp/{{ ms_deb }}"
@@ -94,6 +94,8 @@
       - dbus-user-session
       - unattended-upgrades
       - pkg-config
+      - libplist-utils
+      - sudo
     state: present
 
 - name: Install PWSH
@@ -135,3 +137,14 @@
       - snmpd
       - snmp-mibs-downloader
     state: present
+
+- name: Install Microsoft Defender for Endpoint
+  become: true
+  ansible.builtin.apt:
+    name: mdatp
+    state: present
+    update_cache: true
+  when:
+    - mdatp_install | bool
+    - msprod_repo is succeeded
+    - ansible_facts['architecture'] in ['amd64', 'x86_64']

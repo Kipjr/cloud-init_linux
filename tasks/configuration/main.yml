@@ -1,150 +1,31 @@
 ---
-- name: Set the machine hostname
-  when: hostname is defined and hostname | length <= 32
+- name: Set hostname when supplied
   become: true
   ansible.builtin.hostname:
     name: "{{ hostname }}"
+  when: hostname is defined and hostname | length > 0
 
-- name: Set the machine hostname and fqdn
+- name: Configure hostname entry
   become: true
   ansible.builtin.lineinfile:
     path: /etc/hosts
-    regexp: '^127\.0\.1\.1'
-    line: "127.0.1.1 {{ fqdn }} {{ hostname }}"
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1 {{ fqdn | default(hostname | default(ansible_facts['hostname'])) }} {{ hostname | default(ansible_facts['hostname']) }}"
     create: true
     mode: "0644"
 
-- name: Create new user
-  become: true
-  ansible.builtin.user:
-    name: "{{ username }}"
-    shell: /bin/bash
-    create_home: true
-    state: present
-
-- name: Read current DNS servers
-  ansible.builtin.command:
-    cmd: resolvectl dns {{ ansible_facts['default_ipv4']['interface'] }}
-  register: current_dns
-  changed_when: false
-
-- name: Configure DNS via systemd-resolved
-  become: true
-  ansible.builtin.command:
-    cmd: resolvectl dns {{ ansible_facts['default_ipv4']['interface'] }} {{ dns1 }}
-  when: dns1 not in current_dns.stdout
-  changed_when: true
-
-- name: Set timezone to Europe/Amsterdam
+- name: Set timezone
   become: true
   community.general.timezone:
-    name: Europe/Amsterdam
+    name: "{{ timezone | default('Europe/Amsterdam') }}"
 
-- name: Restart the systemd-timedated service
+- name: Configure tmpfs for /tmp
   become: true
-  ansible.builtin.service:
-    name: systemd-timedated
-    state: restarted
-
-- name: Enable unattended upgrades
-  become: true
-  ansible.builtin.copy:
-    dest: /etc/apt/apt.conf.d/20auto-upgrades
-    mode: "0644"
-    content: |
-      APT::Periodic::Update-Package-Lists "1";
-      APT::Periodic::Unattended-Upgrade "1";
-
-- name: Create ~/.ssh if not exist
-  ansible.builtin.file:
-    path: /home/{{ ansible_facts['user_id'] }}/.ssh
-    owner: "{{ ansible_facts['user_id'] }}"
-    state: directory
-    mode: "0700"
-
-- name: Check if SSH private key already exists
-  ansible.builtin.find:
-    paths: "/home/{{ ansible_facts['user_id'] }}/.ssh"
-    file_type: file
-    patterns:
-      - "id_*"
-      - "*.key"
-    excludes:
-      - "*.pub"
-      - "known_hosts"
-      - "authorized_keys"
-      - "config"
-  register: file_private_key
-  failed_when: false
-
-- name: Generate SSH private and public keys
-  when: file_private_key.matched == 0
-  community.crypto.openssh_keypair:
-    path: /home/{{ ansible_facts['user_id'] }}/.ssh/id_ed25519
-    type: ed25519
-    owner: "{{ ansible_facts['user_id'] }}"
-    mode: '0600'
-
-- name: Get public key
-  ansible.builtin.find:
-    paths: "/home/{{ ansible_facts['user_id'] }}/.ssh"
-    file_type: file
-    patterns:
-      - "*.pub"
-    excludes:
-      - "known_hosts"
-      - "authorized_keys"
-      - "config"
-  register: ssh_keypair
-  failed_when: false
-
-- name: Add SSH public key to authorized_keys
-  when: ssh_keypair is succeeded
-  ansible.posix.authorized_key:
-    user: "{{ item.pw_name }}"
-    key: "{{ lookup('file', item.path) }}"
-  loop: "{{ ssh_keypair.files }}"
-  register: ssh_keypair_added
-
-- name: Disable SSH password authentication
-  when: ssh_keypair is succeeded and ssh_keypair_added is succeeded
-  become: true
-  ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PasswordAuthentication'
-    line: 'PasswordAuthentication no'
-    state: present
-
-- name: Enable SSH key-based login
-  when: ssh_keypair is succeeded and ssh_keypair_added is succeeded
-  become: true
-  ansible.builtin.lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PubkeyAuthentication'
-    line: 'PubkeyAuthentication yes'
-    state: present
-
-- name: Restart SSH service
-  when: ssh_keypair is succeeded and ssh_keypair_added is succeeded
-  become: true
-  ansible.builtin.service:
-    name: ssh
-    state: restarted
-
-#    - name: Configure additional partition as xfs
-#      filesystem:
-#        fstype: xfs
-#        dev: /dev/sdb1  # Replace with your actual partition
-
- #   - name: Mount the partition to /mnt/disk2
- #     mount:
- #       path: /mnt/disk2
- #       src: /dev/sdb1
- #       fstype: xfs
- #       state: mounted
-
-#    - name: Symlink ~/.local/share/docker to /mnt/disk2/data/docker
-#      file:
-#        src: /mnt/disk2/data/docker
-#        dest: /home/{{ ansible_facts['user_id'] }}/.local/share/docker
-#        state: link
+  ansible.posix.mount:
+    path: /tmp
+    src: tmpfs
+    fstype: tmpfs
+    opts: "rw,nosuid,nodev,mode=1777,size={{ storage_tmp_size }}"
+    dump: "0"
+    passno: "0"
+    state: mounted

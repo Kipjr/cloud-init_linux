@@ -465,6 +465,7 @@
       ansible.builtin.user:
         name: "{{ docker_rootless_user }}"
         uid: "{{ docker_rootless_uid | default(omit, true) }}"
+        group: "{{ docker_shared_group }}"
         create_home: true
         shell: /bin/bash
         state: present
@@ -730,14 +731,18 @@
       ansible.builtin.file:
         path: "{{ docker_rootless_home }}/.config/docker"
         state: directory
-        mode: "0700"
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_shared_group }}"
+        mode: "2770"
 
     - name: Configure rootless Docker daemon data root
       become: true
       become_user: "{{ docker_rootless_user }}"
       ansible.builtin.copy:
         dest: "{{ docker_rootless_home }}/.config/docker/daemon.json"
-        mode: "0600"
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_shared_group }}"
+        mode: "0660"
         content: "{{ docker_rootless_daemon_config_final | to_nice_json }}"
       notify: Restart rootless Docker
 
@@ -775,6 +780,30 @@
       notify:
         - Reload rootless Docker systemd
         - Restart rootless Docker
+
+    - name: Set shared permissions on the rootless Docker systemd unit
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_home }}/.config/systemd/user/docker.service"
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_shared_group }}"
+        mode: "0660"
+
+    - name: Set shared permissions on the rootless Docker systemd drop-in directory
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_home }}/.config/systemd/user/docker.service.d"
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_shared_group }}"
+        mode: "2770"
+
+    - name: Set shared permissions on the rootless Docker storage drop-in
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_home }}/.config/systemd/user/docker.service.d/storage.conf"
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_shared_group }}"
+        mode: "0660"
 
     - name: Enable rootless Docker service
       become: true
@@ -825,7 +854,7 @@
     state: directory
     owner: "{{ dockhand_user }}"
     group: "{{ dockhand_gid }}"
-    mode: "0750"
+    mode: "2770"
   when: dockhand_install | bool
 
 - name: Create Dockhand data directory on data disk
@@ -835,7 +864,7 @@
     state: directory
     owner: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
     group: "{{ dockhand_gid if docker_mode == 'rootless' else dockhand_gid }}"
-    mode: "{{ '0770' if docker_mode == 'rootless' else '0750' }}"
+    mode: "{{ '2770' if docker_mode == 'rootless' else '0750' }}"
   when: dockhand_install | bool
 
 - name: Write Dockhand environment file
@@ -844,7 +873,7 @@
     dest: "{{ dockhand_home }}/docker/dockhand/.env"
     owner: "{{ dockhand_user }}"
     group: "{{ dockhand_gid }}"
-    mode: "0600"
+    mode: "0660"
     content: |
       DOCKER_SOCKET={{ dockhand_socket }}
       DOCKER_SOCKET_GID={{ 0 if docker_mode == 'rootless' else dockhand_socket_gid }}
@@ -860,7 +889,7 @@
     dest: "{{ dockhand_home }}/docker/dockhand/docker-compose.yml"
     owner: "{{ dockhand_user }}"
     group: "{{ dockhand_gid }}"
-    mode: "0640"
+    mode: "0660"
     content: |
       services:
         dockhand:

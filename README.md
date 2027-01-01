@@ -1,117 +1,74 @@
 # cloud-init_linux
-[![Ansible](https://github.com/Kipjr/cloud-init_linux/actions/workflows/ansible.yml/badge.svg)](https://github.com/Kipjr/cloud-init_linux/actions/workflows/ansible.yml)
 
-Cloud-Init for
+Ansible provisioning for secure Docker rootless virtual machines.
 
-`Ubuntu 24.04 LTS`
+## Supported operating systems
 
-`Ubuntu 26.04 LTS`
+- Debian 12 and 13
+- Ubuntu 24.04 and 26.04
 
-`Debian 12 (bookworm)`
+All other distributions and releases are rejected before provisioning. The playbook does not install or modify the operating system.
 
-`Debian 13 (trixie)`
+## Storage design
 
-# Usage
+The OS disk is detected from the device backing `/` and is never selected for partitioning. Additional disks use fixed SCSI target IDs:
 
-### Use with Semaphore
-- Fill in every property within Semaphore UI
-- Fill Envirionment Variables / Extra Vars with:
-```json
-{
-  "ansible_become_user": "root",
-  "ansible_become_method": "sudo",
-  "docker_type": "rootless",
-  "portainer_agent": true,
-  "portainer_host": true,
+| SCSI ID | Mount | Layout |
+|---:|---|---|
+| 2 | `/mnt/data` | Largest disk, LVM, XFS, all free space |
+| 3 | `/var/log` | 8 GiB, ext4 |
+| 4 | `/home` | LVM, 8 GiB logical volume, ext4 |
+| 5 | `/var/log/audit` | 4 GiB, ext4 |
 
-  "ubtu24_vm": true,
-  "ubtu24_run_task_disk": true,
-  "ubtu24_run_task_packages": true,
-  "ubtu24_pkg_webmin": true,
-  "ubtu24_pkg_snmp": true,
-  "ubtu24_run_task_docker": true
-  "ubtu24_run_task_configuration": true,
-  "ubtu24_run_task_security": true,
-  "ubtu24_runcis": false,
-  
-  "ubtu26_vm": true,
-  "ubtu26_run_task_disk": true,
-  "ubtu26_run_task_packages": true,
-  "ubtu26_pkg_webmin": true,
-  "ubtu26_pkg_snmp": true,
-  "ubtu26_run_task_docker": true
-  "ubtu26_run_task_configuration": true,
-  "ubtu26_run_task_security": true,
-  "ubtu26_runcis": false,
-  
-  "deb12_vm": true,
-  "deb12_run_task_disk": true,
-  "deb12_run_task_packages": true,
-  "deb12_pkg_webmin": true,
-  "deb12_pkg_snmp": true,
-  "deb12_run_task_docker": true
-  "deb12_run_task_configuration": true,
-  "deb12_run_task_security": true,
-  "deb12_runcis": false
+The data disk must be larger than the OS disk and the largest selected data disk. IDs must be contiguous.
 
-  "deb13_vm": true,
-  "deb13_run_task_disk": true,
-  "deb13_run_task_packages": true,
-  "deb13_pkg_webmin": true,
-  "deb13_pkg_snmp": true,
-  "deb13_run_task_docker": true
-  "deb13_run_task_configuration": true,
-  "deb13_run_task_security": true,
-  "deb13_runcis": false
+| Extra disks | Result |
+|---:|---|
+| 1 (ID 2) | Data; logs, home and audit remain on OS disk |
+| 2 (IDs 2–3) | Data and logs; audit remains inside log filesystem; home remains on OS disk |
+| 3 (IDs 2–4) | Data, logs and home; audit remains inside log filesystem |
+| 4 (IDs 2–5) | Separate data, logs, home and audit filesystems |
 
-}
-```
-### Use standalone (Installs Ansible and executes playbook)
-- Bash `standalone_ansible_playbook.sh` 
-- Powershell Core: `standalone_ansible_playbook.ps1`
+The playbook expects uninitialized disks. Existing signatures stop provisioning by default. Set `storage_allow_disk_wipe: true` only for an intentional first-time disk wipe. Do not leave it enabled as a routine setting.
 
-### Use with Proxmox Cloud-Init: 
-- Build template
-  - Do stuff..
-  - Use as base image:
-    - `https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img`
-    - Resize image:
-      - `qemu-img resize noble-server-cloudimg-amd64.img 8G`
-- Execute somewhere `./proxmox/new_ci-config.sh`
-- Store 'ci-config-userdata.yaml' in Proxmox Snippets
-- Store 'ci-config-vendor.yaml' in Proxmox Snippets
-- Update your template VM:
-  - `qm set <vmid> --cicustom "user=local:snippets/ci-config-userdata.yaml"`
-  - `qm set <vmid> --cicustom "vendor=local:snippets/ci-config-vendor.yaml"`
+`/tmp` is mounted as a 1 GiB tmpfs. The OS root filesystem is left in place.
 
-### Use Raw:
-- `https://raw.githubusercontent.com/Kipjr/cloud-init_linux/master/site.yml`
+## Accounts
 
-# Recommended partition layout 
-| Mount Point      | Size               | Filesystem (Recommended) | Remarks                                                                                                  |
-| ---------------- | ------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `/`              | 32 GB              | ext4                     | Root filesystem. Sufficient for base OS, packages, updates.                                              |
-| `/home`          | 8 GB               | ext4                     | User data isolation.                                                                                     |
-| `/var`           | 8 GB               | ext4                     | Variable state data. Logs excluded. Monitor space usage.                                                 |
-| `/var/log`       | 8 GB               | ext4                     | Log isolation to prevent root exhaustion.                                                                |
-| `/var/log/audit` | 4 GB               | ext4                     | Dedicated audit trail partition (auditd). Prevents log flooding impact.                                  |
-| `/var/tmp`       | 1 GB               | ext4                     | Persistent temp storage across reboots.                                                                  |
-| `/tmp`           | 1 GB               | ext4 or tmpfs            | Ephemeral temp storage. Prefer `tmpfs` if RAM allows.                                                    |
-| `/opt/data`      | x GB + remainder   | ext4 or XFS              | Primary persistent data storage.                                                                         |
+| Account | UID | Primary group GID | Membership |
+|---|---:|---:|---|
+| `PREDEFINED_ADMIN_USERNAME` | 1001 | 1001 | sudo and Docker shared group |
+| `PREDEFINED_DOCKER_USERNAME` | 2001 | 2001 | Docker shared group |
 
+Set Ansible variables `PREDEFINED_ADMIN_USERNAME` and `PREDEFINED_DOCKER_USERNAME`. Defaults are `admin` and `docker`. Both users can edit shared Docker configuration and Compose files. Rootless Docker runtime data remains private to the Docker account.
 
+## Security and operations
 
-# Debian provisioning
+- CIS Level 1 is enabled by default for all four supported OS releases.
+- SSH uses public-key authentication only. Root login and password authentication are disabled.
+- Supply `admin_ssh_authorized_keys` or ensure the provisioning account has an `authorized_keys` file. Its keys are copied to the admin account.
+- Automatic APT updates use `unattended-upgrades`.
+- rsyslog forwards events to `remote_syslog_server` over TCP. Default: `192.168.2.100:514`.
+- Microsoft Defender for Endpoint (`mdatp`) is installed by default on x86_64. Tenant onboarding is separate.
+- Netplan manages the primary interface. DHCP is the default.
+- Docker, rootless Docker and containerd data are stored below `/mnt/data`.
 
-Debian 13 provisioning includes LVM-backed data/log disks, rootless or rootful Docker, containerd data relocation and Dockhand deployment. Bash and PowerShell 7 bootstrap scripts reuse an existing checkout or clone the selected branch before running the central Ansible playbook.
+## Main variables
 
-See [Debian provisioning documentation](docs/debian-provisioning.md) for variables, disk safety, Semaphore setup and standalone commands.
+| Variable | Default | Purpose |
+|---|---|---|
+| `cis_l1_enabled` | `true` | Apply CIS Level 1 |
+| `remote_syslog_server` | `192.168.2.100` | Remote syslog destination |
+| `storage_allow_disk_wipe` | `false` | Permit erasing unexpected signatures |
+| `docker_install` | `true` | Install Docker Engine |
+| `docker_type` | `rootless` | Docker mode |
+| `mdatp_install` | `true` | Install Microsoft Defender |
+| `netplan_dhcp4` | `true` | DHCP on primary interface |
 
-Defaults:
-- Docker enabled with rootless mode.
-- Second physical disk (excluding the OS disk) is provisioned as LVM at `/mnt/data`.
-- Third physical disk is provisioned as LVM at `/var/log`.
-- Docker, rootless Docker and containerd store data below `/mnt/data`.
-- Dockhand Compose deployment is created at `~/docker/dockhand`.
+## Run
 
-Disk signature protection is enabled by default. Review the disk policy before running this playbook on production hosts.
+- Semaphore: use `site.yml`, configure become as root, and install collections from `collections/requirements.yml`.
+- Bash: `standalone_ansible_playbook.sh`.
+- PowerShell 7: `standalone_ansible_playbook.ps1`.
+
+See [Debian/Ubuntu provisioning details](docs/debian-provisioning.md).

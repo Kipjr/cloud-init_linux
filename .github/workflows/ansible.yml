@@ -83,6 +83,9 @@ jobs:
       - name: Install required collections
         run: ansible-galaxy collection install -r collections/requirements.yml
 
+      - name: Install required roles
+        run: ansible-galaxy role install -r roles/requirements.yml
+
       - name: Validate Bash bootstrap syntax
         run: bash -n standalone_ansible_playbook.sh
 
