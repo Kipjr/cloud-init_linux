@@ -110,6 +110,32 @@
     opts: defaults,noatime
     state: mounted
 
+- name: Check whether existing log and home mounts are already active
+  become: true
+  ansible.builtin.command: "findmnt -rn -M {{ item }}"
+  loop: [/var/log, /home]
+  register: existing_mount_checks
+  changed_when: false
+  failed_when: false
+
+- name: Stage existing home data before mounting the dedicated home filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAX, --numeric-ids, /home/, /mnt/data/.bootstrap/home/]
+  when:
+    - "'4' in scsi_disks"
+    - existing_mount_checks.results[1].rc != 0
+  changed_when: true
+
+- name: Stage existing logs before mounting the dedicated log filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAX, --numeric-ids, /var/log/, /mnt/data/.bootstrap/var-log/]
+  when:
+    - "'3' in scsi_disks"
+    - existing_mount_checks.results[0].rc != 0
+  changed_when: true
+
 - name: Create log partition table
   become: true
   community.general.parted:
@@ -148,6 +174,29 @@
     opts: defaults,nodev,nosuid,noexec
     state: mounted
   when: "'3' in scsi_disks"
+
+- name: Restore existing logs to the dedicated log filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAX, --numeric-ids, /mnt/data/.bootstrap/var-log/, /var/log/]
+  args:
+    creates: /var/log/.cloud-init-linux-migrated
+  when:
+    - "'3' in scsi_disks"
+    - existing_mount_checks.results[0].rc != 0
+  changed_when: true
+
+- name: Mark log migration complete
+  become: true
+  ansible.builtin.file:
+    path: /var/log/.cloud-init-linux-migrated
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - "'3' in scsi_disks"
+    - existing_mount_checks.results[0].rc != 0
 
 - name: Create home partition table
   become: true
@@ -210,6 +259,29 @@
     state: mounted
   when: "'4' in scsi_disks"
 
+- name: Restore existing home data to the dedicated home filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAX, --numeric-ids, /mnt/data/.bootstrap/home/, /home/]
+  args:
+    creates: /home/.cloud-init-linux-migrated
+  when:
+    - "'4' in scsi_disks"
+    - existing_mount_checks.results[1].rc != 0
+  changed_when: true
+
+- name: Mark home migration complete
+  become: true
+  ansible.builtin.file:
+    path: /home/.cloud-init-linux-migrated
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - "'4' in scsi_disks"
+    - existing_mount_checks.results[1].rc != 0
+
 - name: Create audit partition table
   become: true
   community.general.parted:
@@ -239,6 +311,22 @@
     dev: "{{ audit_partition_path }}"
   when: "'5' in scsi_disks"
 
+- name: Check whether audit filesystem is already mounted
+  become: true
+  ansible.builtin.command: findmnt -rn -M /var/log/audit
+  register: existing_audit_mount
+  changed_when: false
+  failed_when: false
+
+- name: Stage existing audit logs before mounting dedicated audit filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAX, --numeric-ids, /var/log/audit/, /mnt/data/.bootstrap/audit/]
+  when:
+    - "'5' in scsi_disks"
+    - existing_audit_mount.rc != 0
+  changed_when: true
+
 - name: Mount audit filesystem
   become: true
   ansible.posix.mount:
@@ -248,6 +336,29 @@
     opts: defaults,nodev,nosuid,noexec
     state: mounted
   when: "'5' in scsi_disks"
+
+- name: Restore existing audit logs to the dedicated audit filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAX, --numeric-ids, /mnt/data/.bootstrap/audit/, /var/log/audit/]
+  args:
+    creates: /var/log/audit/.cloud-init-linux-migrated
+  when:
+    - "'5' in scsi_disks"
+    - existing_audit_mount.rc != 0
+  changed_when: true
+
+- name: Mark audit migration complete
+  become: true
+  ansible.builtin.file:
+    path: /var/log/audit/.cloud-init-linux-migrated
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - "'5' in scsi_disks"
+    - existing_audit_mount.rc != 0
 
 - name: Ensure audit directory exists without dedicated audit disk
   become: true
