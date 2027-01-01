@@ -1,4 +1,8 @@
 ---
+- name: Initialize SCSI disk map
+  ansible.builtin.set_fact:
+    scsi_disks: {}
+
 - name: Resolve additional disks by SCSI target IDs 2-5
   become: true
   ansible.builtin.shell: |
@@ -16,6 +20,16 @@
   loop: "{{ scsi_disk_lookup.results }}"
   when: item.stdout | length > 0
 
+- name: Validate SCSI disk assignments before capacity checks
+  ansible.builtin.assert:
+    that:
+      - "'2' in scsi_disks"
+      - scsi_disks | length in [1, 2, 3, 4]
+      - "'3' not in scsi_disks or '2' in scsi_disks"
+      - "'4' not in scsi_disks or '3' in scsi_disks"
+      - "'5' not in scsi_disks or '4' in scsi_disks"
+    fail_msg: "Attach additional disks using contiguous SCSI IDs 2=data, 3=logs, 4=home, 5=audit."
+
 - name: Read additional disk capacities
   become: true
   ansible.builtin.command: blockdev --getsize64 "{{ item.value }}"
@@ -27,37 +41,6 @@
   ansible.builtin.set_fact:
     scsi_disk_sizes: "{{ scsi_disk_sizes | default({}) | combine({item.item.key: item.stdout | int}) }}"
   loop: "{{ scsi_disk_capacity.results }}"
-
-- name: Require data disk to be the largest additional disk
-  ansible.builtin.assert:
-    that:
-      - scsi_disk_sizes['2'] > (scsi_disk_sizes | dict2items | rejectattr('key', 'equalto', '2') | map(attribute='value') | max)
-    fail_msg: "SCSI ID 2 must be the largest additional disk and is reserved for /mnt/data."
-  when: scsi_disks | length > 1
-
-- name: Require the data disk to be larger than the OS disk
-  ansible.builtin.assert:
-    that:
-      - scsi_disk_sizes['2'] > root_disk_size | int
-    fail_msg: "SCSI ID 2 must be larger than the OS disk."
-
-- name: Require the OS disk to be second largest
-  ansible.builtin.assert:
-    that:
-      - root_disk_size | int > (scsi_disk_sizes | dict2items | rejectattr('key', 'equalto', '2') | map(attribute='value') | max)
-    fail_msg: "The OS disk must be the second-largest disk. SCSI ID 2 is reserved for the largest data disk."
-  when: scsi_disks | length > 1
-
-- name: Validate SCSI disk assignments
-  ansible.builtin.assert:
-    that:
-      - scsi_disks is defined
-      - "'2' in scsi_disks"
-      - scsi_disks | length in [1, 2, 3, 4]
-      - "'3' not in scsi_disks or '2' in scsi_disks"
-      - "'4' not in scsi_disks or '3' in scsi_disks"
-      - "'5' not in scsi_disks or '4' in scsi_disks"
-    fail_msg: "Attach additional disks using SCSI IDs 2=data, 3=logs, 4=home, 5=audit."
 
 - name: Read root filesystem source
   become: true
@@ -111,6 +94,26 @@
 - name: Determine OS disk capacity
   ansible.builtin.set_fact:
     root_disk_size: "{{ root_disk_capacity.results | map(attribute='stdout') | map('int') | max }}"
+
+- name: Require data disk to be the largest additional disk
+  ansible.builtin.assert:
+    that:
+      - scsi_disk_sizes['2'] > (scsi_disk_sizes | dict2items | rejectattr('key', 'equalto', '2') | map(attribute='value') | max)
+    fail_msg: "SCSI ID 2 must be the largest additional disk and is reserved for /mnt/data."
+  when: scsi_disks | length > 1
+
+- name: Require the data disk to be larger than the OS disk
+  ansible.builtin.assert:
+    that:
+      - scsi_disk_sizes['2'] > root_disk_size | int
+    fail_msg: "SCSI ID 2 must be larger than the OS disk."
+
+- name: Require the OS disk to be second largest
+  ansible.builtin.assert:
+    that:
+      - root_disk_size | int > (scsi_disk_sizes | dict2items | rejectattr('key', 'equalto', '2') | map(attribute='value') | max)
+    fail_msg: "The OS disk must be the second-largest disk. SCSI ID 2 is reserved for the largest data disk."
+  when: scsi_disks | length > 1
 
 - name: Check target disk signatures
   become: true
