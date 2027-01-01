@@ -120,6 +120,15 @@
     state: link
     force: true
 
+- name: Create containerd user data parent
+  become: true
+  ansible.builtin.file:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.local/share"
+    state: directory
+    owner: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    mode: "0750"
+
 - name: Link user containerd data to data disk
   become: true
   ansible.builtin.file:
@@ -163,6 +172,15 @@
   ansible.builtin.command: dockerd-rootless-setuptool.sh install
   args:
     creates: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.config/systemd/user/docker.service"
+
+- name: Create rootless Docker systemd drop-in directory
+  become: true
+  ansible.builtin.file:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.config/systemd/user/docker.service.d"
+    state: directory
+    owner: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    mode: "0750"
 
 - name: Configure rootless Docker user service environment
   become: true
