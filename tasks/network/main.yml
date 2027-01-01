@@ -29,18 +29,10 @@
         ethernets:
           {{ netplan_interface }}:
             dhcp4: {{ netplan_dhcp4 | bool | lower }}
-{% if netplan_addresses | length > 0 %}
             addresses: {{ netplan_addresses | to_json }}
-{% endif %}
-{% if netplan_gateway4 | length > 0 %}
-            routes:
-              - to: default
-                via: {{ netplan_gateway4 }}
-{% endif %}
-{% if netplan_nameservers | length > 0 %}
+            routes: {{ ([{'to': 'default', 'via': netplan_gateway4}] if netplan_gateway4 | length > 0 else []) | to_json }}
             nameservers:
               addresses: {{ netplan_nameservers | to_json }}
-{% endif %}
   when: netplan_enabled | bool
   notify: Apply Netplan
 

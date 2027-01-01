@@ -15,6 +15,7 @@
     mode: "0600"
     content: |
       PermitRootLogin {{ ssh_permit_root_login }}
+      AllowUsers {{ admin_username }}
       PubkeyAuthentication yes
       PasswordAuthentication {{ ssh_password_authentication | bool | lower }}
       KbdInteractiveAuthentication no

@@ -28,7 +28,7 @@ storage_data_lv: lv_data
 storage_home_vg: vg_home
 storage_home_lv: lv_home
 storage_log_size: 8G
-storage_home_size: 8G
+storage_home_size: 100%FREE
 storage_audit_size: 4G
 storage_tmp_size: 1G
 
