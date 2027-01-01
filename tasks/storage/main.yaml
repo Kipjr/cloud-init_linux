@@ -65,6 +65,18 @@
   register: root_source
   changed_when: false
 
+- name: Read root filesystem type
+  become: true
+  ansible.builtin.command: findmnt -n -o FSTYPE /
+  register: root_filesystem_type
+  changed_when: false
+
+- name: Require ext4 root filesystem without modifying it
+  ansible.builtin.assert:
+    that:
+      - root_filesystem_type.stdout | trim == 'ext4'
+    fail_msg: "The existing root filesystem must be ext4. The playbook will not reformat or convert it."
+
 - name: Resolve physical devices that contain the root filesystem
   become: true
   ansible.builtin.command:
@@ -247,11 +259,19 @@
     dev: "{{ log_partition_path }}"
   when: "'3' in scsi_disks"
 
+- name: Read log filesystem UUID
+  become: true
+  ansible.builtin.command:
+    argv: [blkid, -s, UUID, -o, value, "{{ log_partition_path }}"]
+  register: log_filesystem_uuid
+  changed_when: false
+  when: "'3' in scsi_disks"
+
 - name: Mount log filesystem
   become: true
   ansible.posix.mount:
     path: /var/log
-    src: "{{ log_partition_path }}"
+    src: "UUID={{ log_filesystem_uuid.stdout | trim }}"
     fstype: ext4
     opts: defaults,nodev,nosuid,noexec
     state: mounted
@@ -265,20 +285,19 @@
     creates: /var/log/.cloud-init-linux-migrated
   when:
     - "'3' in scsi_disks"
-    - existing_mount_checks.results[0].rc != 0
   changed_when: true
 
 - name: Mark log migration complete
   become: true
-  ansible.builtin.file:
-    path: /var/log/.cloud-init-linux-migrated
-    state: touch
+  ansible.builtin.copy:
+    dest: /var/log/.cloud-init-linux-migrated
+    content: "Migration completed by cloud-init_linux.\n"
     owner: root
     group: root
     mode: "0600"
+    force: false
   when:
     - "'3' in scsi_disks"
-    - existing_mount_checks.results[0].rc != 0
 
 - name: Create home partition table
   become: true
@@ -349,20 +368,19 @@
     creates: /home/.cloud-init-linux-migrated
   when:
     - "'4' in scsi_disks"
-    - existing_mount_checks.results[1].rc != 0
   changed_when: true
 
 - name: Mark home migration complete
   become: true
-  ansible.builtin.file:
-    path: /home/.cloud-init-linux-migrated
-    state: touch
+  ansible.builtin.copy:
+    dest: /home/.cloud-init-linux-migrated
+    content: "Migration completed by cloud-init_linux.\n"
     owner: root
     group: root
     mode: "0600"
+    force: false
   when:
     - "'4' in scsi_disks"
-    - existing_mount_checks.results[1].rc != 0
 
 - name: Create audit partition table
   become: true
@@ -393,6 +411,14 @@
     dev: "{{ audit_partition_path }}"
   when: "'5' in scsi_disks"
 
+- name: Read audit filesystem UUID
+  become: true
+  ansible.builtin.command:
+    argv: [blkid, -s, UUID, -o, value, "{{ audit_partition_path }}"]
+  register: audit_filesystem_uuid
+  changed_when: false
+  when: "'5' in scsi_disks"
+
 - name: Check whether audit filesystem is already mounted
   become: true
   ansible.builtin.command: findmnt -rn -M /var/log/audit
@@ -413,7 +439,7 @@
   become: true
   ansible.posix.mount:
     path: /var/log/audit
-    src: "{{ audit_partition_path }}"
+    src: "UUID={{ audit_filesystem_uuid.stdout | trim }}"
     fstype: ext4
     opts: defaults,nodev,nosuid,noexec
     state: mounted
@@ -427,20 +453,19 @@
     creates: /var/log/audit/.cloud-init-linux-migrated
   when:
     - "'5' in scsi_disks"
-    - existing_audit_mount.rc != 0
   changed_when: true
 
 - name: Mark audit migration complete
   become: true
-  ansible.builtin.file:
-    path: /var/log/audit/.cloud-init-linux-migrated
-    state: touch
+  ansible.builtin.copy:
+    dest: /var/log/audit/.cloud-init-linux-migrated
+    content: "Migration completed by cloud-init_linux.\n"
     owner: root
     group: root
     mode: "0600"
+    force: false
   when:
     - "'5' in scsi_disks"
-    - existing_audit_mount.rc != 0
 
 - name: Ensure audit directory exists without dedicated audit disk
   become: true

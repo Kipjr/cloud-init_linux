@@ -64,7 +64,7 @@
     state: present
     update_cache: true
 
-- name: Create persistent Docker and containerd directories
+- name: Create Docker data directories
   become: true
   ansible.builtin.file:
     path: "{{ item }}"
@@ -76,8 +76,17 @@
     - /mnt/data/docker
     - "/mnt/data/docker/users/{{ PREDEFINED_DOCKER_USERNAME }}"
     - "/mnt/data/docker/config/{{ PREDEFINED_DOCKER_USERNAME }}"
-    - /mnt/data/containerd
+    - /mnt/data/containerd/users
     - "/mnt/data/containerd/users/{{ PREDEFINED_DOCKER_USERNAME }}"
+
+- name: Create root-only system containerd data directory
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data/containerd/system
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
 
 - name: Configure system containerd root on data disk
   become: true
@@ -88,11 +97,18 @@
     mode: "0644"
     content: |
       version = 2
-      root = "/mnt/data/containerd"
+      root = "/mnt/data/containerd/system"
       state = "/run/containerd"
       [grpc]
         address = "/run/containerd/containerd.sock"
   notify: Restart containerd
+
+- name: Enable system containerd service
+  become: true
+  ansible.builtin.systemd:
+    name: containerd
+    enabled: true
+    state: started
 
 - name: Disable rootful Docker services
   become: true
@@ -154,7 +170,8 @@
 - name: Enable lingering for Docker user
   become: true
   ansible.builtin.command: loginctl enable-linger "{{ PREDEFINED_DOCKER_USERNAME }}"
-  changed_when: true
+  args:
+    creates: "/var/lib/systemd/linger/{{ PREDEFINED_DOCKER_USERNAME }}"
 
 - name: Start Docker user systemd manager
   become: true
@@ -191,7 +208,7 @@
     mode: "0644"
     content: |
       [Service]
-      Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false
+      Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=true
   notify: Restart rootless Docker
 
 - name: Enable rootless Docker service
@@ -219,25 +236,56 @@
         export DOCKER_HOST="unix:///run/user/2001/docker.sock"
       fi
 
-- name: Grant administrator and Docker group access to Docker and containerd data
+- name: Grant administrator access to Docker and user containerd data
   become: true
-  ansible.builtin.command:
-    argv: [setfacl, -R, -m, "u:{{ PREDEFINED_ADMIN_USERNAME }}:rwX,g:{{ PREDEFINED_DOCKER_USERNAME }}:rwX", /mnt/data/docker, /mnt/data/containerd]
-  changed_when: true
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: "{{ PREDEFINED_ADMIN_USERNAME }}"
+    etype: user
+    permissions: rwX
+    recursive: true
+    state: present
+  loop:
+    - /mnt/data/docker
+    - /mnt/data/containerd/users
 
-- name: Set default ACLs on Docker and containerd directories
+- name: Grant shared group access to Docker and user containerd data
   become: true
-  ansible.builtin.command:
-    argv:
-      - find
-      - /mnt/data/docker
-      - /mnt/data/containerd
-      - -type
-      - d
-      - -exec
-      - setfacl
-      - -m
-      - "d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
-      - "{}"
-      - +
-  changed_when: true
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    etype: group
+    permissions: rwX
+    recursive: true
+    state: present
+  loop:
+    - /mnt/data/docker
+    - /mnt/data/containerd/users
+
+- name: Set default administrator ACLs on Docker and user containerd directories
+  become: true
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: "{{ PREDEFINED_ADMIN_USERNAME }}"
+    etype: user
+    permissions: rwX
+    default: true
+    recursive: true
+    state: present
+  loop:
+    - /mnt/data/docker
+    - /mnt/data/containerd/users
+
+- name: Set default shared group ACLs on Docker and user containerd directories
+  become: true
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    etype: group
+    permissions: rwX
+    default: true
+    recursive: true
+    state: present
+  loop:
+    - /mnt/data/docker
+    - /mnt/data/containerd/users

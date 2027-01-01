@@ -6,7 +6,7 @@ if [[ "$(id -u)" -eq 0 ]]; then
     exit 1
 fi
 
-REPO_BRANCH="${1:-master}"
+REPO_BRANCH="${1:-dev}"
 GITHUB_REPO_URL="${2:-https://github.com/Kipjr/cloud-init_linux.git}"
 ANSIBLE_ARGS=( "${@:3}" )
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

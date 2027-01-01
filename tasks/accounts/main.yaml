@@ -65,18 +65,40 @@
     name: acl
     state: present
 
-- name: Set default ACLs on Docker account home
+- name: Set administrator access ACL on Docker account home
   become: true
-  ansible.builtin.command:
-    argv:
-      - setfacl
-      - -m
-      - "u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx"
-      - -m
-      - "g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
-      - -m
-      - "d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx"
-      - -m
-      - "d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
-      - "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
-  changed_when: true
+  ansible.posix.acl:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    entity: "{{ PREDEFINED_ADMIN_USERNAME }}"
+    etype: user
+    permissions: rwx
+    state: present
+
+- name: Set shared group access ACL on Docker account home
+  become: true
+  ansible.posix.acl:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    entity: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    etype: group
+    permissions: rwx
+    state: present
+
+- name: Set default administrator ACL on Docker account home
+  become: true
+  ansible.posix.acl:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    entity: "{{ PREDEFINED_ADMIN_USERNAME }}"
+    etype: user
+    permissions: rwx
+    default: true
+    state: present
+
+- name: Set default shared group ACL on Docker account home
+  become: true
+  ansible.posix.acl:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    entity: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    etype: group
+    permissions: rwx
+    default: true
+    state: present

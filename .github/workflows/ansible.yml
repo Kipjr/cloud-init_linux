@@ -30,4 +30,6 @@ jobs:
       - name: Run ansible-lint
         run: ansible-lint site.yml tasks/main.yml tasks/category/main.yaml tasks/accounts/main.yaml tasks/storage/main.yaml tasks/network/main.yaml tasks/updates/main.yaml tasks/logging/main.yaml tasks/security/main.yaml tasks/microsoft/main.yaml tasks/docker/main.yaml tasks/packages/main.yaml handlers/main.yml
       - name: Check playbook syntax
-        run: ansible-playbook -i inventory site.yml --syntax-check
+        run: |
+          ansible-playbook -i inventory site.yml --syntax-check
+          ansible-playbook -i inventory tests/syntax-debian.yml --syntax-check

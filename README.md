@@ -11,7 +11,7 @@ Ansible provisioning for secure rootless Docker VMs.
 The playbook rejects all other operating systems. It does not install or configure the OS.
 
 ## Disk layout
-Attach the OS disk separately. The playbook never selects it by size and never initializes it.
+The OS disk is identified from the mounted root filesystem. The playbook never repartitions or formats it. It validates that the data disk is largest and the OS disk is second largest.
 
 | SCSI ID | Purpose | Layout |
 |---:|---|---|
@@ -27,7 +27,7 @@ Attach the OS disk separately. The playbook never selects it by size and never i
 | 4 | OS + data + logs + home. Audit stays inside `/var/log`. |
 | 5 | All dedicated filesystems. |
 
-Disk IDs must be contiguous from 2. Additional disks must be blank on first run. Existing GPT disks are accepted for repeat runs. Back up the VM before provisioning.
+Disk IDs must be contiguous from 2. Additional disks must be blank on first run. Existing GPT disks are accepted for repeat runs. Existing filesystem signatures are not erased. Back up the VM before provisioning.
 
 `/tmp` is a 1 GiB tmpfs with `nosuid`, `nodev` and `noexec`.
 
@@ -35,7 +35,7 @@ Disk IDs must be contiguous from 2. Additional disks must be blank on first run.
 Set `PREDEFINED_ADMIN_USERNAME`, `PREDEFINED_DOCKER_USERNAME` and `PREDEFINED_ADMIN_SSH_KEYS` as Ansible variables.
 - Admin account: UID 1001; member of `sudo` and the Docker group.
 - Docker account: UID 2001; primary group GID 2001; runs rootless Docker.
-- Both accounts can edit Docker and containerd data under `/mnt/data` through group ownership and ACLs.
+- Both accounts can edit Docker configuration, Compose files and rootless containerd user data under `/mnt/data` through group ownership and ACLs. System containerd state remains root-owned and inaccessible to the Docker account.
 
 ## Required configuration
 - `PREDEFINED_ADMIN_USERNAME`
@@ -68,7 +68,7 @@ The playbook does not guess interface names or network addressing. It writes the
 - AppArmor and auditd enabled.
 - rsyslog forwards logs to the configured remote server using TCP by default.
 - unattended-upgrades installs updates automatically. Automatic reboot is disabled.
-- Microsoft Defender for Endpoint (`mdatp`) is installed from Microsoft's package repository.
+- Microsoft Defender for Endpoint (`mdatp`) is installed from Microsoft's package repository. Tenant onboarding is a separate step.
 - Docker Engine runs rootless. Rootful Docker service and socket are disabled.
 - Docker and containerd persistent data is stored under `/mnt/data`.
 

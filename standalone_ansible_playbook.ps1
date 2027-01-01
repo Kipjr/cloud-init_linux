@@ -1,40 +1,91 @@
 #!/usr/bin/env pwsh
 
+[CmdletBinding()]
 param (
-    [Parameter(Position=0)][string]$GitHubRepoUrl = "https://github.com/Kipjr/cloud-init_linux",
-    [Parameter(Position=1)][string]$PlaybookName = "site.yml",
-    [Parameter(Position=2)][string]$WorkingDir = "/tmp",
-    [Parameter(Position=3)][string]$AnsibleArg
+    [Parameter(Position = 0)]
+    [string]$Branch = "dev",
+    [Parameter(Position = 1)]
+    [string]$GitHubRepoUrl = "https://github.com/Kipjr/cloud-init_linux.git",
+    [Parameter(Position = 2)]
+    [string]$WorkingDir = (Join-Path ([System.IO.Path]::GetTempPath()) "cloud-init_linux"),
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$AnsibleArgs
 )
+
 $ErrorActionPreference = "Stop"
-Set-StrictMode -Version 3
+Set-StrictMode -Version Latest
 
-$UUID = (id -u)
-if ($UUID -eq 0) {
-    Write-Host "Please run as a regular user. Exiting..."
-    exit
+if (-not $IsLinux) {
+    throw "This bootstrap script runs Ansible on a Debian or Ubuntu management host. Run it from Linux with PowerShell 7."
 }
 
-Set-Location -Path $WorkingDir
-$TMPDIR = Join-Path -Path $WORKING_DIR -ChildPath ("ansible." + ([System.IO.Path]::GetRandomFileName()).Substring(0,4))
-New-Item -Path $TMPDIR -ItemType Directory
-Set-Location -Path $TMPDIR
-
-Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile "${TMPDIR}/get-pip.py"
-python3 "${TMPDIR}/get-pip.py" --user
-$env:PATH="/home/adminuser/.local/bin:$env:PATH"
-python3 -m pip install --user ansible
-
-git clone $GitHubRepoUrl git_repo
-if (Test-Path -Path "$PSScriptRoot/defaults/main.yml") {
-    Copy-item -Path "$PSScriptRoot/defaults/main.yml" "${TMPDIR}/git_repo/defaults/main.yml"
+if ((id -u) -eq 0) {
+    throw "Run as a regular user. Ansible will request sudo privileges when required."
 }
-Set-Location -Path "${TMPDIR}/git_repo"
 
-if (Test-Path -Path $PlaybookName) {
-    ansible-galaxy install -r collections/requirements.yml
-    ansible-playbook -v -i inventory "$AnsibleArg" "$PlaybookName"
+sudo apt-get update
+if ($LASTEXITCODE -ne 0) {
+    throw "APT package index update failed."
+}
+sudo apt-get install -y git python3-venv python3-pip
+if ($LASTEXITCODE -ne 0) {
+    throw "Bootstrap package installation failed."
+}
+
+foreach ($command in @("git", "python3", "sudo")) {
+    if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
+        throw "Required command not found: $command"
+    }
+}
+
+$RepoPath = if (Test-Path (Join-Path $PSScriptRoot ".git")) {
+    $PSScriptRoot
 } else {
-    Write-Output "Playbook $PlaybookName does not exist."
+    if (Test-Path $WorkingDir) {
+        Remove-Item -Path $WorkingDir -Recurse -Force
+    }
+    New-Item -Path $WorkingDir -ItemType Directory -Force | Out-Null
+    git clone --depth 1 --branch $Branch $GitHubRepoUrl $WorkingDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Git clone failed."
+    }
+    $WorkingDir
 }
-Set-Location -Path "$WorkingDir"
+
+$VenvPath = Join-Path $RepoPath ".venv"
+if (-not (Test-Path $VenvPath)) {
+    python3 -m venv $VenvPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python virtual environment creation failed."
+    }
+}
+
+$Python = Join-Path $VenvPath "bin/python"
+$AnsiblePlaybook = Join-Path $VenvPath "bin/ansible-playbook"
+$Galaxy = Join-Path $VenvPath "bin/ansible-galaxy"
+
+& $Python -m pip install --upgrade pip ansible
+if ($LASTEXITCODE -ne 0) {
+    throw "Ansible installation failed."
+}
+
+Push-Location $RepoPath
+try {
+    & $Galaxy collection install -r collections/requirements.yml
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible collection installation failed."
+    }
+
+    & $Galaxy role install -r roles/requirements.yml
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible role installation failed."
+    }
+
+    & $AnsiblePlaybook -K -i inventory @AnsibleArgs site.yml
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible playbook execution failed."
+    }
+}
+finally {
+    Pop-Location
+}

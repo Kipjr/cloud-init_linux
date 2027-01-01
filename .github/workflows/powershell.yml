@@ -15,7 +15,7 @@ on:
     paths:
       - '**/*.ps1'
   pull_request:
-    branches: [ "master" ]
+    branches: [ "dev", "master" ]
     paths:
       - '**/*.ps1'
 

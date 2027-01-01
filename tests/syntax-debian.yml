@@ -1,0 +1,6 @@
+---
+- name: Validate category task syntax
+  hosts: all
+  gather_facts: false
+  tasks:
+    - ansible.builtin.import_tasks: ../tasks/category/main.yaml
