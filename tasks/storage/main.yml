@@ -61,6 +61,7 @@
 - name: Determine installed SCSI disk IDs
   ansible.builtin.set_fact:
     storage_available_ids: "{{ storage_scsi_map.keys() | map('int') | list | sort }}"
+    storage_disks: "{{ storage_scsi_map.keys() | map('int') | list | sort }}"
   when: storage_enabled | bool
 
 - name: Validate the requested SCSI disk layout

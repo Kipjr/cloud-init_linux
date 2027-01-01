@@ -26,7 +26,7 @@
     fail_msg: >-
       /mnt/data is not mounted. Docker and containerd will not be configured
       because their data must not fall back to the operating-system disk.
-  when: storage_enabled | bool and storage_disks | default([]) | length >= 1
+  when: storage_enabled | bool
 
 - name: Install Docker repository dependencies
   become: true
