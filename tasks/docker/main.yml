@@ -1,385 +1,893 @@
 ---
-- name: Check if /mnt/data is a mountpoint
-  ansible.builtin.command: mountpoint -q /mnt/data
-  register: mountpoint_mnt_data
-  failed_when: false
-  changed_when: false
+- name: Normalize Docker mode
+  ansible.builtin.set_fact:
+    docker_mode: "{{ 'rootless' if docker_type == 'rootless' else 'rootfull' }}"
 
-- name: Ensure supported distribution
+- name: Validate Docker configuration
   ansible.builtin.assert:
     that:
-      - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+      - docker_type in ['rootless', 'rootfull', 'rootful', 'regular']
+      - (docker_type != 'rootless') or (docker_rootless_user | length > 0)
+      - (docker_type != 'rootless') or (docker_rootless_user != 'root')
+      - (docker_type != 'rootless') or (docker_rootless_subuid_count | int >= 65536)
+    fail_msg: "docker_type must be rootless (default) or rootfull."
 
-- name: Set Docker repo variables
-  ansible.builtin.set_fact:
-    docker_repo_base: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
-    docker_gpg_url: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
-    docker_codename: >-
-      {{
-        ansible_facts['distribution_release']
-      }}
+- name: Ensure data mount is present before runtime installation
+  become: true
+  ansible.builtin.command: mountpoint --quiet /mnt/data
+  register: docker_data_mount
+  changed_when: false
+  failed_when: false
 
-- name: Update apt cache
+- name: Stop if data storage is required but not mounted
+  ansible.builtin.assert:
+    that:
+      - docker_data_mount.rc == 0
+    fail_msg: >-
+      /mnt/data is not mounted. Docker and containerd will not be configured
+      because their data must not fall back to the operating-system disk.
+  when: storage_enabled | bool and storage_disks | default([]) | length >= 1
+
+- name: Install Docker repository dependencies
   become: true
   ansible.builtin.apt:
+    name: [ca-certificates, curl, gnupg, rsync]
+    state: present
     update_cache: true
 
-- name: Install required packages
+- name: Install rootless Docker host dependencies
   become: true
   ansible.builtin.apt:
-    name:
-      - ca-certificates
-      - curl
+    name: [uidmap, dbus-user-session, slirp4netns, fuse-overlayfs]
     state: present
+    update_cache: true
+  when: docker_mode == 'rootless'
 
-- name: Ensure keyring directory exists
+- name: Gather installed package facts before Docker package replacement
+  become: true
+  ansible.builtin.package_facts:
+    manager: auto
+
+- name: Identify conflicting distribution Docker packages
+  ansible.builtin.set_fact:
+    docker_conflicting_packages: "{{ ['docker.io', 'docker-doc', 'docker-compose', 'docker-compose-v2', 'podman-docker', 'containerd', 'runc'] | intersect(ansible_facts.packages.keys() | list) }}"
+
+- name: Create Docker apt keyring directory
   become: true
   ansible.builtin.file:
     path: /etc/apt/keyrings
     state: directory
     mode: "0755"
 
-- name: Download Docker GPG key
+- name: Download Docker repository signing key
   become: true
   ansible.builtin.get_url:
-    url: "{{ docker_gpg_url }}"
+    url: https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg
     dest: /etc/apt/keyrings/docker.asc
     mode: "0644"
-    force: true
 
-- name: Configure Docker apt source
+- name: Configure Docker apt repository
   become: true
   ansible.builtin.copy:
     dest: /etc/apt/sources.list.d/docker.sources
     mode: "0644"
     content: |
       Types: deb
-      URIs: {{ docker_repo_base }}
-      Suites: {{ docker_codename }}
+      URIs: https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}
+      Suites: {{ ansible_facts['distribution_release'] }}
       Components: stable
       Signed-By: /etc/apt/keyrings/docker.asc
 
-- name: Ensure all packages are up to date
+- name: Look up an existing rootless Docker account before package replacement
+  become: true
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ docker_rootless_user }}"]
+  register: preinstall_rootless_account
+  changed_when: false
+  failed_when: false
+
+- name: Stop an existing rootless Docker service before package replacement
+  become: true
+  become_user: "{{ docker_rootless_user }}"
+  environment:
+    HOME: "{{ preinstall_rootless_account.stdout.split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ preinstall_rootless_account.stdout.split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ preinstall_rootless_account.stdout.split(':')[2] }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    state: stopped
+  failed_when: false
+  when:
+    - docker_conflicting_packages | length > 0
+    - preinstall_rootless_account.rc == 0
+
+- name: Stop existing system Docker and containerd services before package replacement
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+  when: docker_conflicting_packages | length > 0
+
+- name: Remove conflicting distribution Docker packages
+  become: true
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-doc
+      - docker-compose
+      - docker-compose-v2
+      - podman-docker
+      - containerd
+      - runc
+    state: absent
+    purge: false
+    autoremove: false
+  when: docker_conflicting_packages | length > 0
+
+- name: Install Docker Engine and Compose plugin
   become: true
   ansible.builtin.apt:
     update_cache: true
-
-- name: Install Docker packages
-  become: true
-  ansible.builtin.apt:
     name:
       - docker-ce
       - docker-ce-cli
       - containerd.io
       - docker-buildx-plugin
       - docker-compose-plugin
-      - docker-ce-rootless-extras
     state: present
 
-- name: Allow incoming access to eth0
+- name: Install Docker rootless extras
   become: true
-  community.general.ufw:
-    rule: allow
-    interface: eth0
-    direction: in
-    proto: tcp
-    to_port: '{{ item }}'
-  loop:
-    - 80
-    - 443
-    - 9443
+  ansible.builtin.apt:
+    name: docker-ce-rootless-extras
+    state: present
+  when: docker_mode == 'rootless'
 
-- name: Ensure sysctl configurations for Docker are present in /etc/sysctl.d/docker.conf
+- name: Ensure containerd data directory exists
+  become: true
+  ansible.builtin.file:
+    path: "{{ containerd_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0711"
+
+- name: Inspect existing containerd configuration
+  become: true
+  ansible.builtin.stat:
+    path: /etc/containerd/config.toml
+  register: containerd_config_stat
+
+- name: Read existing containerd root path
+  become: true
+  ansible.builtin.command:
+    argv: [awk, -F, '"', '/^[[:space:]]*root[[:space:]]*=/{print $2; exit}', /etc/containerd/config.toml]
+  register: containerd_config_root
+  changed_when: false
+  failed_when: false
+  when: containerd_config_stat.stat.exists
+
+- name: Set existing containerd data path
+  ansible.builtin.set_fact:
+    containerd_legacy_data_root: "{{ (containerd_config_root.stdout | default('') | trim) or '/var/lib/containerd' }}"
+
+- name: Check existing containerd data
+  become: true
+  ansible.builtin.stat:
+    path: "{{ containerd_legacy_data_root }}"
+  register: containerd_legacy_data
+
+- name: Check whether new containerd data root is empty
+  become: true
+  ansible.builtin.command:
+    argv: [find, "{{ containerd_root }}", -mindepth, "1", -maxdepth, "1", -print, -quit]
+  register: containerd_new_data_contents
+  changed_when: false
+
+- name: Check containerd migration marker
+  become: true
+  ansible.builtin.stat:
+    path: "{{ containerd_root }}/.cloud-init-linux-migrated"
+  register: containerd_migration_marker
+
+- name: Refuse ambiguous containerd data migration
+  ansible.builtin.assert:
+    that:
+      - containerd_legacy_data_root == containerd_root or not containerd_legacy_data.stat.exists or containerd_new_data_contents.stdout | trim == '' or containerd_migration_marker.stat.exists
+    fail_msg: "Both {{ containerd_legacy_data_root }} and {{ containerd_root }} contain data. Reconcile them manually before provisioning."
+
+- name: Stop system runtimes before containerd data migration
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+  when:
+    - containerd_legacy_data_root != containerd_root
+    - containerd_legacy_data.stat.exists
+    - containerd_new_data_contents.stdout | trim == ''
+    - not containerd_migration_marker.stat.exists
+
+- name: Migrate existing containerd data
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAXx, --numeric-ids, "{{ containerd_legacy_data_root }}/", "{{ containerd_root }}/"]
+  when:
+    - containerd_legacy_data_root != containerd_root
+    - containerd_legacy_data.stat.exists
+    - containerd_new_data_contents.stdout | trim == ''
+    - not containerd_migration_marker.stat.exists
+  changed_when: true
+
+- name: Mark containerd data migration complete
+  become: true
+  ansible.builtin.file:
+    path: "{{ containerd_root }}/.cloud-init-linux-migrated"
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - containerd_legacy_data.stat.exists
+    - containerd_new_data_contents.stdout | trim == ''
+    - not containerd_migration_marker.stat.exists
+
+- name: Create default containerd configuration when absent
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/containerd/config.toml
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+    content: |
+      version = 2
+      root = "{{ containerd_root }}"
+      state = "/run/containerd"
+  notify: Restart containerd
+
+- name: Configure containerd data root without replacing existing settings
   become: true
   ansible.builtin.lineinfile:
-    path: /etc/sysctl.d/docker.conf
-    line: "{{ item }}"
-    create: true
-    state: present
+    path: /etc/containerd/config.toml
+    regexp: '^\s*root\s*='
+    line: 'root = "{{ containerd_root }}"'
+    insertafter: BOF
+    owner: root
+    group: root
     mode: "0644"
-  with_items:
-    - "net.ipv4.ip_unprivileged_port_start=0"
-    - "net.ipv4.ping_group_range=0 2147483647"
+  notify: Restart containerd
 
-- name: Apply sysctl settings
+- name: Configure containerd state directory without replacing existing settings
   become: true
-  changed_when: true
-  ansible.builtin.shell: |
-    sysctl --system
-    exit 0
+  ansible.builtin.lineinfile:
+    path: /etc/containerd/config.toml
+    regexp: '^\s*state\s*='
+    line: 'state = "/run/containerd"'
+    insertafter: BOF
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart containerd
 
-- name: Rootfull Docker
-  when: docker_type == "rootfull"
+- name: Ensure containerd starts after data mount
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/system/containerd.service.d
+    state: directory
+    mode: "0755"
+
+- name: Add containerd mount dependency
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/containerd.service.d/storage.conf
+    mode: "0644"
+    content: |
+      [Unit]
+      RequiresMountsFor=/mnt/data
+  notify:
+    - Reload systemd
+    - Restart containerd
+
+- name: Disable the rootless daemon when rootful Docker is selected
+  become: true
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ docker_rootless_user }}"]
+  register: existing_rootless_account
+  changed_when: false
+  failed_when: false
+  when: docker_mode == 'rootfull'
+
+- name: Stop and disable an existing rootless Docker user service
+  become: true
+  become_user: "{{ docker_rootless_user }}"
+  environment:
+    HOME: "{{ existing_rootless_account.stdout.split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ existing_rootless_account.stdout.split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ existing_rootless_account.stdout.split(':')[2] }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    enabled: false
+    state: stopped
+  failed_when: false
+  when:
+    - docker_mode == 'rootfull'
+    - existing_rootless_account.rc == 0
+
+- name: Ensure containerd is enabled and started
+  become: true
+  ansible.builtin.systemd:
+    name: containerd
+    enabled: true
+    state: started
+
+- name: Configure rootful Docker
+  when: docker_mode == 'rootfull'
   block:
-    - name: Set variables
-      ansible.builtin.set_fact:
-        docker_host: /var/run/docker.sock
-        docker_volumes: /var/lib/docker/volumes
-        docker_daemon_conf: /etc/docker/daemon.json
-
-- name: Rootless Docker
-  when: docker_type == "rootless"
-  block:
-    - name: Set variables
-      ansible.builtin.set_fact:
-        docker_host: /run/user/{{ ansible_facts['user_uid'] }}/docker.sock
-        docker_volumes: /home/{{ ansible_facts['user_id'] }}/.local/share/docker/volumes
-        docker_daemon_conf: /home/{{ ansible_facts['user_id'] }}/.config/docker/daemon.json
-
-    - name: Create ~/.config/docker if not exist
+    - name: Ensure rootful Docker data directory exists
+      become: true
       ansible.builtin.file:
-        path: /home/{{ ansible_facts['user_id'] }}/.config/docker
+        path: "{{ docker_data_root }}"
         state: directory
-        mode: "0755"
+        owner: root
+        group: root
+        mode: "0711"
 
-    - name: Check if Docker Rootless is installed
+    - name: Inspect existing rootful Docker daemon configuration
+      become: true
       ansible.builtin.stat:
-        path: /run/user/{{ ansible_facts['user_uid'] }}/docker.sock
-      register: file_check_docker_rootless
+        path: /etc/docker/daemon.json
+      register: docker_daemon_config_stat
 
-    - name: Disable Docker.service
+    - name: Read existing rootful Docker daemon configuration
+      become: true
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: docker_daemon_config_raw
+      when: docker_daemon_config_stat.stat.exists
+
+    - name: Merge rootful Docker data root into existing daemon configuration
+      ansible.builtin.set_fact:
+        docker_daemon_config_final: "{{ ((docker_daemon_config_raw.content | b64decode | from_json) if docker_daemon_config_stat.stat.exists else {}) | combine({'data-root': docker_data_root}) }}"
+
+    - name: Set existing rootful Docker data path
+      ansible.builtin.set_fact:
+        docker_legacy_data_root: "{{ ((docker_daemon_config_raw.content | b64decode | from_json).get('data-root') or '/var/lib/docker') if docker_daemon_config_stat.stat.exists else '/var/lib/docker' }}"
+
+    - name: Check existing rootful Docker data
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_legacy_data_root }}"
+      register: docker_legacy_data
+
+    - name: Check whether rootful Docker data root is empty
+      become: true
+      ansible.builtin.command:
+        argv: [find, "{{ docker_data_root }}", -mindepth, "1", -maxdepth, "1", -print, -quit]
+      register: docker_new_data_contents
+      changed_when: false
+
+    - name: Check rootful Docker migration marker
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_data_root }}/.cloud-init-linux-migrated"
+      register: docker_migration_marker
+
+    - name: Refuse ambiguous rootful Docker data migration
+      ansible.builtin.assert:
+        that:
+          - docker_legacy_data_root == docker_data_root or not docker_legacy_data.stat.exists or docker_new_data_contents.stdout | trim == '' or docker_migration_marker.stat.exists
+        fail_msg: "Both {{ docker_legacy_data_root }} and {{ docker_data_root }} contain data. Reconcile them manually before provisioning."
+
+    - name: Stop rootful Docker before data migration
       become: true
       ansible.builtin.systemd:
-        name: docker.service
-        masked: true
-        enabled: false
+        name: "{{ item }}"
+        state: stopped
+      loop: [docker.service, docker.socket]
+      failed_when: false
+      when:
+        - docker_legacy_data_root != docker_data_root
+        - docker_legacy_data.stat.exists
+        - docker_new_data_contents.stdout | trim == ''
+        - not docker_migration_marker.stat.exists
 
-    - name: Disable Docker.socket
+    - name: Migrate existing rootful Docker data
       become: true
-      ansible.builtin.systemd:
-        name: docker.socket
-        masked: true
-        enabled: false
+      ansible.builtin.command:
+        argv: [rsync, -aHAXx, --numeric-ids, "{{ docker_legacy_data_root }}/", "{{ docker_data_root }}/"]
+      when:
+        - docker_legacy_data_root != docker_data_root
+        - docker_legacy_data.stat.exists
+        - docker_new_data_contents.stdout | trim == ''
+        - not docker_migration_marker.stat.exists
+      changed_when: true
 
-    - name: Remove docker.sock
+    - name: Mark rootful Docker data migration complete
       become: true
       ansible.builtin.file:
-        path: /var/run/docker.sock
-        state: absent
+        path: "{{ docker_data_root }}/.cloud-init-linux-migrated"
+        state: touch
+        owner: root
+        group: root
+        mode: "0600"
+      when:
+        - docker_legacy_data.stat.exists
+        - docker_new_data_contents.stdout | trim == ''
+        - not docker_migration_marker.stat.exists
 
-    - name: Install Docker (rootless, using systemd)
-      when: not file_check_docker_rootless.stat.exists and docker_type == "rootless"
-      environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['user_uid'] }}"
-        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['user_uid'] }}/bus"
-        HOME: "/home/{{ ansible_facts['user_id'] }}"
-      args:
-        creates: "/home/{{ ansible_facts['user_id'] }}/.docker/config.json"
-      ansible.builtin.shell: |
-        dockerd-rootless-setuptool.sh install
-
-    - name: Check if /usr/bin is in PATH in .bashrc
-      ansible.builtin.command: grep -q 'export PATH=/usr/bin:$PATH' /home/{{ ansible_facts['user_id'] }}/.bashrc
-      register: bashrc_path_usr_bin_check
-      ignore_errors: true
-      changed_when: false
-
-    - name: Ensure /usr/bin is in PATH in .bashrc
-      ansible.builtin.lineinfile:
-        path: /home/{{ ansible_facts['user_id'] }}/.bashrc
-        line: 'export PATH=/usr/bin:$PATH'
-        state: present
-        create: true
+    - name: Configure rootful Docker daemon
+      become: true
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
         mode: "0644"
-      when: bashrc_path_usr_bin_check.rc != 0
+        content: "{{ docker_daemon_config_final | to_nice_json }}"
+      notify: Restart Docker
 
-    - name: Check if DOCKER_HOST is set in .bashrc
-      when: docker_type == "rootless"
-      ansible.builtin.lineinfile:
-        path: "/home/{{ ansible_facts['user_id'] }}/.bashrc"
-        line: "export DOCKER_HOST=unix:///run/user/{{ ansible_facts['user_uid'] }}/docker.sock"
-        state: present
-        mode: "0644"
-        create: true
-#      register: bashrc_docker_host_check
-      ignore_errors: true
-      changed_when: false
-
-#    - name: Check if DOCKER_HOST is set in .bashrc
-#      when: docker_type == "rootless"
-#      ansible.builtin.command: |
-#        grep -q 'export DOCKER_HOST=unix:///run/user/{{ ansible_facts['user_uid'] }}/docker.sock' /home/{{ ansible_facts['user_id'] }}/.bashrc
-#      register: bashrc_docker_host_check
-#      ignore_errors: true
-#      changed_when: false
-
-#    - name: Ensure DOCKER_HOST is set in .bashrc
-#      ansible.builtin.lineinfile:
-#        path: /home/{{ ansible_facts['user_id'] }}/.bashrc
-#        line: "export DOCKER_HOST=unix:///run/user/{{ ansible_facts['user_uid'] }}/docker.sock"
-#        state: present
-#        create: true
-#        mode: "0644"
-#      when: bashrc_docker_host_check.rc != 0
-
-    - name: Check if lingering is enabled for the user
-      ansible.builtin.command: loginctl show-user {{ ansible_facts['user_id'] }} --property=Linger
-      register: linger_status
-      ignore_errors: true
-      changed_when: false
-
-    - name: Enable lingering for the user
-      ansible.builtin.command: loginctl enable-linger {{ ansible_facts['user_id'] }}
-      when: linger_status.stdout != 'Linger=yes'
-      changed_when: linger_status.stdout != 'Linger=yes'
-
-    - name: Ensure the user directory docker service exists
+    - name: Ensure rootful Docker waits for data mount
+      become: true
       ansible.builtin.file:
-        path: /home/{{ ansible_facts['user_id'] }}/.config/systemd/user/docker.service.d
+        path: /etc/systemd/system/docker.service.d
         state: directory
         mode: "0755"
 
-    - name: Configure systemd override for user
+    - name: Add rootful Docker mount dependency
+      become: true
       ansible.builtin.copy:
-        dest: /home/{{ ansible_facts['user_id'] }}/.config/systemd/user/docker.service.d/override.conf
+        dest: /etc/systemd/system/docker.service.d/storage.conf
         mode: "0644"
         content: |
-          [Service]
-          Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false"
-          Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns --cidr=10.249.0.0/24"
+          [Unit]
+          RequiresMountsFor=/mnt/data
+      notify:
+        - Reload systemd
+        - Restart Docker
 
-    - name: Refresh env
-      changed_when: true
-      ansible.builtin.shell: |
-        . /home/{{ ansible_facts['user_id'] }}/.bashrc
-        exit 0
+    - name: Enable rootful Docker service
+      become: true
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
 
-- name: General (post) Docker
+- name: Configure rootless Docker
+  when: docker_mode == 'rootless'
   block:
-    - name: Configure Docker Daemon.json
+    - name: Ensure rootless Docker account exists
       become: true
-      when: mountpoint_mnt_data
-      ansible.builtin.copy:
-        dest: "{{ docker_daemon_conf }}"
-        mode: "0644"
-        content: |
-          {
-            "iptables": true,
-            "data-root": "/mnt/data/docker"
-            "bip": "10.249.0.1/24",
-            "default-address-pools":[
-              {"base":"10.249.1.0/24","size":28}
-            ]
-          }
-    - name: Configure containerd
-      become: true
-      when: mountpoint_mnt_data
-      ansible.builtin.lineinfile:
-        mode: "0644"
-        path: "/etc/containerd/config.toml"
-        line: |
-          version = 2
-          root = "/mnt/data/containerd"
-        create: true
+      ansible.builtin.user:
+        name: "{{ docker_rootless_user }}"
+        uid: "{{ docker_rootless_uid | default(omit, true) }}"
+        create_home: true
+        shell: /bin/bash
         state: present
 
-    - name: Ensure the directory for Portainer exists
-      ansible.builtin.file:
-        path: /home/{{ ansible_facts['user_id'] }}/docker/portainer
-        state: directory
-        mode: "0750"
+    - name: Read rootless Docker account facts
+      become: true
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ docker_rootless_user }}"
 
-    - name: Create docker-compose for portainer
-      ansible.builtin.blockinfile:
-        append_newline: true
-        prepend_newline: true
+    - name: Set rootless user identity facts
+      ansible.builtin.set_fact:
+        docker_rootless_uid_actual: "{{ ansible_facts.getent_passwd[docker_rootless_user][1] | int }}"
+        docker_rootless_gid_actual: "{{ ansible_facts.getent_passwd[docker_rootless_user][2] | int }}"
+        docker_rootless_home: "{{ ansible_facts.getent_passwd[docker_rootless_user][4] }}"
+
+    - name: Check rootless subordinate UID range
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - "-F:"
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - "$1 == user && $3 >= 65536 { found=1 } END { exit !found }"
+          - /etc/subuid
+      register: rootless_subuid_check
+      changed_when: false
+      failed_when: false
+
+    - name: Check for overlapping subordinate UID ranges
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - "-F:"
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - -v
+          - "start={{ docker_rootless_subuid_start }}"
+          - -v
+          - "count={{ docker_rootless_subuid_count }}"
+          - "$1 != user && $2 < start+count && start < $2+$3 { found=1 } END { exit !found }"
+          - /etc/subuid
+      register: rootless_subuid_overlap
+      changed_when: false
+      failed_when: false
+      when: rootless_subuid_check.rc != 0
+
+    - name: Refuse overlapping subordinate UID ranges
+      ansible.builtin.assert:
+        that:
+          - rootless_subuid_overlap.rc != 0
+        fail_msg: "The configured subordinate UID range overlaps another account. Set docker_rootless_subuid_start to an unused range."
+      when: rootless_subuid_check.rc != 0
+
+    - name: Add rootless subordinate UID range when missing
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/subuid
+        regexp: "^{{ docker_rootless_user }}:"
+        line: "{{ docker_rootless_user }}:{{ docker_rootless_subuid_start }}:{{ docker_rootless_subuid_count }}"
         create: true
-        path: /home/{{ ansible_facts['user_id'] }}/docker/portainer/docker-compose.yml
-        mode: "0640"
-        owner: "{{ ansible_facts['user_uid'] }}"
-        group: "{{ ansible_facts['user_gid'] }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when: rootless_subuid_check.rc != 0
+
+    - name: Check rootless subordinate GID range
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - "-F:"
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - "$1 == user && $3 >= 65536 { found=1 } END { exit !found }"
+          - /etc/subgid
+      register: rootless_subgid_check
+      changed_when: false
+      failed_when: false
+
+    - name: Check for overlapping subordinate GID ranges
+      become: true
+      ansible.builtin.command:
+        argv:
+          - awk
+          - "-F:"
+          - -v
+          - "user={{ docker_rootless_user }}"
+          - -v
+          - "start={{ docker_rootless_subuid_start }}"
+          - -v
+          - "count={{ docker_rootless_subuid_count }}"
+          - "$1 != user && $2 < start+count && start < $2+$3 { found=1 } END { exit !found }"
+          - /etc/subgid
+      register: rootless_subgid_overlap
+      changed_when: false
+      failed_when: false
+      when: rootless_subgid_check.rc != 0
+
+    - name: Refuse overlapping subordinate GID ranges
+      ansible.builtin.assert:
+        that:
+          - rootless_subgid_overlap.rc != 0
+        fail_msg: "The configured subordinate GID range overlaps another account. Set docker_rootless_subuid_start to an unused range."
+      when: rootless_subgid_check.rc != 0
+
+    - name: Add rootless subordinate GID range when missing
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/subgid
+        regexp: "^{{ docker_rootless_user }}:"
+        line: "{{ docker_rootless_user }}:{{ docker_rootless_subuid_start }}:{{ docker_rootless_subuid_count }}"
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: rootless_subgid_check.rc != 0
+
+
+    - name: Inspect existing rootless Docker daemon configuration
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_rootless_home }}/.config/docker/daemon.json"
+      register: rootless_daemon_config_stat
+
+    - name: Read existing rootless Docker daemon configuration
+      become: true
+      ansible.builtin.slurp:
+        src: "{{ docker_rootless_home }}/.config/docker/daemon.json"
+      register: rootless_daemon_config_raw
+      when: rootless_daemon_config_stat.stat.exists
+
+    - name: Merge rootless Docker data root into existing daemon configuration
+      ansible.builtin.set_fact:
+        docker_rootless_daemon_config_final: "{{ ((rootless_daemon_config_raw.content | b64decode | from_json) if rootless_daemon_config_stat.stat.exists else {}) | combine({'data-root': docker_rootless_data_root}) }}"
+
+    - name: Set existing rootless Docker data path
+      ansible.builtin.set_fact:
+        docker_rootless_legacy_data_root: "{{ ((rootless_daemon_config_raw.content | b64decode | from_json).get('data-root') or docker_rootless_home ~ '/.local/share/docker') if rootless_daemon_config_stat.stat.exists else docker_rootless_home ~ '/.local/share/docker' }}"
+
+    - name: Ensure rootless Docker data root exists before migration
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_data_root }}"
+        state: directory
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_rootless_gid_actual }}"
+        mode: "0700"
+
+    - name: Check existing rootless Docker data
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_rootless_legacy_data_root }}"
+      register: rootless_legacy_data
+
+    - name: Check whether rootless Docker data root is empty
+      become: true
+      ansible.builtin.command:
+        argv: [find, "{{ docker_rootless_data_root }}", -mindepth, "1", -maxdepth, "1", -print, -quit]
+      register: rootless_new_data_contents
+      changed_when: false
+
+    - name: Check rootless Docker migration marker
+      become: true
+      ansible.builtin.stat:
+        path: "{{ docker_rootless_data_root }}/.cloud-init-linux-migrated"
+      register: rootless_migration_marker
+
+    - name: Refuse ambiguous rootless Docker data migration
+      ansible.builtin.assert:
+        that:
+          - docker_rootless_legacy_data_root == docker_rootless_data_root or not rootless_legacy_data.stat.exists or rootless_new_data_contents.stdout | trim == '' or rootless_migration_marker.stat.exists
+        fail_msg: "Both {{ docker_rootless_legacy_data_root }} and {{ docker_rootless_data_root }} contain data. Reconcile them manually before provisioning."
+
+    - name: Stop an existing rootless Docker user service before data migration
+      become: true
+      become_user: "{{ docker_rootless_user }}"
+      environment:
+        HOME: "{{ docker_rootless_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+      ansible.builtin.systemd:
+        name: docker
+        scope: user
+        state: stopped
+      failed_when: false
+      when:
+        - docker_rootless_legacy_data_root != docker_rootless_data_root
+        - rootless_legacy_data.stat.exists | default(false)
+        - rootless_new_data_contents.stdout | default('') | trim == ''
+        - not rootless_migration_marker.stat.exists | default(false)
+
+    - name: Migrate existing rootless Docker data
+      become: true
+      ansible.builtin.command:
+        argv: [rsync, -aHAXx, --numeric-ids, "{{ docker_rootless_legacy_data_root }}/", "{{ docker_rootless_data_root }}/"]
+      when:
+        - docker_rootless_legacy_data_root != docker_rootless_data_root
+        - rootless_legacy_data.stat.exists
+        - rootless_new_data_contents.stdout | trim == ''
+        - not rootless_migration_marker.stat.exists
+      changed_when: true
+
+    - name: Mark rootless Docker data migration complete
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_data_root }}/.cloud-init-linux-migrated"
+        state: touch
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_rootless_gid_actual }}"
+        mode: "0600"
+      when:
+        - rootless_legacy_data.stat.exists
+        - rootless_new_data_contents.stdout | trim == ''
+        - not rootless_migration_marker.stat.exists
+
+    - name: Ensure rootless data directory exists
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_data_root }}"
+        state: directory
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_rootless_gid_actual }}"
+        mode: "0700"
+
+    - name: Disable rootful Docker service in rootless mode
+      become: true
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop: [docker.service, docker.socket]
+      failed_when: false
+
+    - name: Enable user lingering
+      become: true
+      ansible.builtin.command:
+        argv: [loginctl, enable-linger, "{{ docker_rootless_user }}"]
+      changed_when: false
+
+    - name: Ensure the rootless user manager waits for the data mount
+      become: true
+      ansible.builtin.file:
+        path: "/etc/systemd/system/user@{{ docker_rootless_uid_actual }}.service.d"
+        state: directory
+        mode: "0755"
+
+    - name: Add data mount dependency to the rootless user manager
+      become: true
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/user@{{ docker_rootless_uid_actual }}.service.d/storage.conf"
+        mode: "0644"
         content: |
+          [Unit]
+          RequiresMountsFor=/mnt/data
+      notify: Reload systemd
+
+    - name: Install rootless Docker daemon configuration
+      become: true
+      become_user: "{{ docker_rootless_user }}"
+      ansible.builtin.file:
+        path: "{{ docker_rootless_home }}/.config/docker"
+        state: directory
+        mode: "0700"
+
+    - name: Configure rootless Docker daemon data root
+      become: true
+      become_user: "{{ docker_rootless_user }}"
+      ansible.builtin.copy:
+        dest: "{{ docker_rootless_home }}/.config/docker/daemon.json"
+        mode: "0600"
+        content: "{{ docker_rootless_daemon_config_final | to_nice_json }}"
+      notify: Restart rootless Docker
+
+    - name: Install rootless Docker user service
+      become: true
+      become_user: "{{ docker_rootless_user }}"
+      environment:
+        HOME: "{{ docker_rootless_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+      ansible.builtin.command:
+        argv: [dockerd-rootless-setuptool.sh, install]
+      args:
+        creates: "{{ docker_rootless_home }}/.config/systemd/user/docker.service"
+
+    - name: Ensure rootless Docker systemd drop-in directory exists
+      become: true
+      ansible.builtin.file:
+        path: "{{ docker_rootless_home }}/.config/systemd/user/docker.service.d"
+        state: directory
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_rootless_gid_actual }}"
+        mode: "0755"
+
+    - name: Add rootless Docker mount dependency
+      become: true
+      ansible.builtin.copy:
+        dest: "{{ docker_rootless_home }}/.config/systemd/user/docker.service.d/storage.conf"
+        owner: "{{ docker_rootless_user }}"
+        group: "{{ docker_rootless_gid_actual }}"
+        mode: "0644"
+        content: |
+          [Unit]
+          RequiresMountsFor=/mnt/data
+      notify:
+        - Reload rootless Docker systemd
+        - Restart rootless Docker
+
+    - name: Enable rootless Docker service
+      become: true
+      become_user: "{{ docker_rootless_user }}"
+      environment:
+        HOME: "{{ docker_rootless_home }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid_actual }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid_actual }}/bus"
+      ansible.builtin.systemd:
+        name: docker
+        scope: user
+        enabled: true
+        state: started
+
+- name: Read Docker socket group for rootful mode
+  become: true
+  ansible.builtin.getent:
+    database: group
+    key: docker
+  when: docker_mode == 'rootfull'
+
+- name: Apply runtime configuration handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Set Docker deployment account
+  ansible.builtin.set_fact:
+    dockhand_user: "{{ docker_rootless_user if docker_mode == 'rootless' else (ansible_facts['user_id'] | default('root')) }}"
+    dockhand_home: "{{ docker_rootless_home if docker_mode == 'rootless' else (ansible_facts['env']['HOME'] | default('/root')) }}"
+    dockhand_uid: "{{ docker_rootless_uid_actual if docker_mode == 'rootless' else (ansible_facts['user_uid'] | default(0)) }}"
+    dockhand_gid: "{{ docker_rootless_gid_actual if docker_mode == 'rootless' else (ansible_facts['user_gid'] | default(0)) }}"
+    dockhand_socket: "{{ '/run/user/' ~ docker_rootless_uid_actual ~ '/docker.sock' if docker_mode == 'rootless' else '/var/run/docker.sock' }}"
+    dockhand_socket_gid: "{{ docker_rootless_gid_actual if docker_mode == 'rootless' else (ansible_facts.getent_group.docker[1] | int) }}"
+
+- name: Ensure /mnt/data exists when no separate data disk is configured
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: (storage_disks | default([]) | length < 1) or not (storage_enabled | bool)
+
+- name: Create Dockhand deployment directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ dockhand_home }}/docker/dockhand"
+    state: directory
+    owner: "{{ dockhand_user }}"
+    group: "{{ dockhand_gid }}"
+    mode: "0750"
+  when: dockhand_install | bool
+
+- name: Create Dockhand data directory on data disk
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data/dockhand
+    state: directory
+    owner: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
+    group: "{{ dockhand_gid if docker_mode == 'rootless' else dockhand_gid }}"
+    mode: "{{ '0770' if docker_mode == 'rootless' else '0750' }}"
+  when: dockhand_install | bool
+
+- name: Write Dockhand environment file
+  become: true
+  ansible.builtin.copy:
+    dest: "{{ dockhand_home }}/docker/dockhand/.env"
+    owner: "{{ dockhand_user }}"
+    group: "{{ dockhand_gid }}"
+    mode: "0600"
+    content: |
+      DOCKER_SOCKET={{ dockhand_socket }}
+      DOCKER_SOCKET_GID={{ 0 if docker_mode == 'rootless' else dockhand_socket_gid }}
+      DOCKER_PUID={{ 0 if docker_mode == 'rootless' else dockhand_uid }}
+      DOCKER_PGID={{ 0 if docker_mode == 'rootless' else dockhand_gid }}
+      DOCKHAND_PORT={{ dockhand_port }}
+      DOCKHAND_IMAGE={{ dockhand_image }}
+  when: dockhand_install | bool
+
+- name: Write Dockhand Compose file
+  become: true
+  ansible.builtin.copy:
+    dest: "{{ dockhand_home }}/docker/dockhand/docker-compose.yml"
+    owner: "{{ dockhand_user }}"
+    group: "{{ dockhand_gid }}"
+    mode: "0640"
+    content: |
+      services:
+        dockhand:
+          image: ${DOCKHAND_IMAGE}
+          container_name: dockhand
+          restart: unless-stopped
+          group_add:
+            - "${DOCKER_SOCKET_GID}"
+          environment:
+            PUID: "${DOCKER_PUID}"
+            PGID: "${DOCKER_PGID}"
+          ports:
+            - "${DOCKHAND_PORT}:3000"
           volumes:
-            data:
-          
-          services:
-            agent:
-              image: portainer/agent:latest
-              container_name: agent
-              restart: always
-              security_opt:
-                - no-new-privileges:true
-              volumes:
-                - /etc/localtime:/etc/localtime:ro
-                - {{ docker_host }}:/var/run/docker.sock
-                - {{ docker_volumes }}:/var/lib/docker/volumes
-              ports:
-                - "9001:9001"
-          
-            portainer:
-              image: portainer/portainer-ee:latest
-              container_name: portainer
-              restart: always
-              security_opt:
-                - no-new-privileges:true
-              volumes:
-                - /etc/localtime:/etc/localtime:ro
-                - data:/data
-              ports:
-                - "9443:9443"
+            - ${DOCKER_SOCKET}:/var/run/docker.sock
+            - /mnt/data/dockhand:/app/data
+  when: dockhand_install | bool
 
-    - name: Update Portainer EE
-      when: not portainer_host
-      ansible.builtin.blockinfile:
-        path: /home/{{ ansible_facts['user_id'] }}/docker/portainer/docker-compose.yml
-        marker: "<!-- {mark} ANSIBLE MANAGED BLOCK -->"
-        prepend_newline: true
-        insertafter: "portainer:"
-        block: |
-          profiles:
-            - host
-
-    - name: Update Portainer Agent
-      when: not portainer_agent
-      ansible.builtin.blockinfile:
-        path: /home/{{ ansible_facts['user_id'] }}/docker/portainer/docker-compose.yml
-        marker: "<!-- {mark} ANSIBLE MANAGED BLOCK -->"
-        prepend_newline: true
-        insertafter: "agent:"
-        block: |
-          profiles:
-            - agent
-
-    - name: Startup of Docker
-      when: not in_pipeline
-      block:
-        - name: Run the Docker service
-          when: docker_type == "rootless"
-          ansible.builtin.systemd:
-            name: docker
-            enabled: true
-            state: reloaded
-            scope: user
-
-        - name: Run the Docker service
-          when: docker_type == "rootfull" and not in_pipeline
-          ansible.builtin.systemd:
-            name: docker
-            enabled: true
-            state: reloaded
-            scope: system
-
-        - name: Create CA_CERT volume
-          community.docker.docker_volume:
-            name: CA_CERT
-
-        - name: Create WILDCARD_CERT volume
-          community.docker.docker_volume:
-            name: WILDCARD_CERT
-
-        - name: Create REVERSE_PROXY network
-          community.docker.docker_network:
-            name: REVERSE_PROXY
-            driver: bridge
-            driver_options:
-              com.docker.network.bridge.name: REVERSE_PROXY
-            ipam_config:
-              - subnet: 192.168.224.128/25
-                gateway: 192.168.224.129
-
-        - name: Start Docker Portainer
-          when: docker_type == "rootless" and (portainer_agent or portainer_host) and not in_pipeline
-          community.docker.docker_compose_v2:
-            docker_host: unix://{{ docker_host }}
-            project_src: /home/{{ ansible_facts['user_id'] }}/docker/portainer
-            state: present
+- name: Start Dockhand using the selected Docker daemon
+  become: true
+  become_user: "{{ dockhand_user if docker_mode == 'rootless' else 'root' }}"
+  environment:
+    HOME: "{{ dockhand_home if docker_mode == 'rootless' else '/root' }}"
+    DOCKER_HOST: "unix://{{ dockhand_socket }}"
+  ansible.builtin.command:
+    argv: [docker, compose, up, --detach, --pull, missing]
+    chdir: "{{ dockhand_home }}/docker/dockhand"
+  when:
+    - dockhand_install | bool
+    - not (in_pipeline | default(false) | bool)

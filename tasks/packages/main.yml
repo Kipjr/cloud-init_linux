@@ -40,7 +40,7 @@
 #  when: msprod.stat.exists
 #  become: true
 #  ansible.builtin.apt_repository:
-#    repo: "deb https://packages.microsoft.com/ubuntu/{{ ansible_distribution_version }}/prod {{ ansible_distribution_release }} main"
+#    repo: "deb https://packages.microsoft.com/ubuntu/{{ ansible_facts['distribution_version'] }}/prod {{ ansible_facts['distribution_release'] }} main"
 #    state: present
 
 - name: Download Webmin Repo Setup

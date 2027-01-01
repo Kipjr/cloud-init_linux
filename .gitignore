@@ -1,0 +1,10 @@
+# Local Ansible controller environment
+.venv/
+.ansible/
+ansible.log
+*.retry
+
+# Python tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/

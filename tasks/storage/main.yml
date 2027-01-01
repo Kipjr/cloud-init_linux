@@ -1,0 +1,762 @@
+---
+- name: Detect physical block devices
+  become: true
+  ansible.builtin.command:
+    argv:
+      - lsblk
+      - --json
+      - --bytes
+      - --paths
+      - --output
+      - NAME,TYPE,RM,RO,SIZE,FSTYPE,MOUNTPOINTS
+  register: storage_lsblk
+  changed_when: false
+
+- name: Identify the physical root disk
+  become: true
+  ansible.builtin.shell: |
+    set -o pipefail
+    root_source="$(findmnt --noheadings --output SOURCE /)"
+    lsblk --inverse --noheadings --paths --output TYPE,PATH "$root_source" | awk '$1 == "disk" {print $2}'
+  args:
+    executable: /bin/bash
+  register: storage_root_disk
+  changed_when: false
+
+- name: Validate root disk detection
+  ansible.builtin.assert:
+    that:
+      - storage_root_disk.stdout_lines | length > 0
+    fail_msg: "Cannot identify the physical disk or disks backing /. Refusing automatic disk provisioning."
+
+- name: Build eligible disk list
+  ansible.builtin.set_fact:
+    storage_root_disks: "{{ storage_root_disk.stdout_lines }}"
+    storage_disks: >-
+      {{
+        (storage_lsblk.stdout | from_json).blockdevices
+        | selectattr('type', 'equalto', 'disk')
+        | selectattr('rm', 'equalto', false)
+        | selectattr('ro', 'equalto', false)
+        | rejectattr('name', 'in', storage_root_disk.stdout_lines)
+        | list
+      }}
+
+- name: Report storage disk selection
+  ansible.builtin.debug:
+    msg:
+      - "Root disk(s) excluded: {{ storage_root_disk.stdout_lines }}"
+      - "Eligible data disks: {{ storage_disks | map(attribute='name') | list }}"
+      - "Second physical disk is assigned to /mnt/data; third physical disk is assigned to /var/log."
+
+- name: Set selected data disk identity
+  ansible.builtin.set_fact:
+    storage_data_disk: "{{ storage_disks[0].name }}"
+    storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
+  when: storage_disks | length >= 1
+
+- name: Set selected log disk identity
+  ansible.builtin.set_fact:
+    storage_log_disk: "{{ storage_disks[1].name }}"
+    storage_log_partition: "{{ storage_disks[1].name }}{{ 'p' if storage_disks[1].name is search('nvme|mmcblk') else '' }}1"
+  when: storage_disks | length >= 2
+
+- name: Install LVM and filesystem tools when extra disks exist
+  become: true
+  ansible.builtin.apt:
+    name:
+      - lvm2
+      - parted
+      - xfsprogs
+      - e2fsprogs
+      - rsync
+    state: present
+    update_cache: true
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Check LVM tooling
+  become: true
+  ansible.builtin.command: pvs --version
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Check whether data volume group already exists
+  become: true
+  ansible.builtin.command: vgs --noheadings --options vg_name vg_data
+  register: storage_data_vg_check
+  failed_when: false
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Check whether log volume group already exists
+  become: true
+  ansible.builtin.command: vgs --noheadings --options vg_name vg_logs
+  register: storage_log_vg_check
+  failed_when: false
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Verify existing data volume group uses the selected second disk
+  become: true
+  ansible.builtin.command:
+    argv: [pvs, --noheadings, --options, pv_name, vg_data]
+  register: storage_data_pv_check
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc == 0
+
+- name: Refuse an unexpected data volume group layout
+  ansible.builtin.assert:
+    that:
+      - storage_data_pv_check.stdout | trim == storage_data_partition
+    fail_msg: "vg_data is not backed only by the selected second disk {{ storage_data_partition }}. Review the existing LVM layout manually."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc == 0
+
+- name: Verify existing log volume group uses the selected third disk
+  become: true
+  ansible.builtin.command:
+    argv: [pvs, --noheadings, --options, pv_name, vg_logs]
+  register: storage_log_pv_check
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc == 0
+
+- name: Refuse an unexpected log volume group layout
+  ansible.builtin.assert:
+    that:
+      - storage_log_pv_check.stdout | trim == storage_log_partition
+    fail_msg: "vg_logs is not backed only by the selected third disk {{ storage_log_partition }}. Review the existing LVM layout manually."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc == 0
+
+- name: Check whether /var/log is already mounted
+  become: true
+  ansible.builtin.command: mountpoint --quiet /var/log
+  register: storage_log_mount_check
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Read current /var/log device identity
+  become: true
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --output, MAJ:MIN, --target, /var/log]
+  register: storage_current_log_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc == 0
+    - storage_log_vg_check.rc == 0
+
+- name: Read expected log logical volume identity
+  become: true
+  ansible.builtin.command:
+    argv: [lsblk, --noheadings, --output, MAJ:MIN, /dev/vg_logs/lv_varlog]
+  register: storage_expected_log_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc == 0
+    - storage_log_vg_check.rc == 0
+
+- name: Refuse to replace an unrelated /var/log filesystem
+  ansible.builtin.assert:
+    that:
+      - storage_current_log_device.stdout | trim == storage_expected_log_device.stdout | trim
+    fail_msg: "/var/log is mounted from a device other than /dev/vg_logs/lv_varlog. Refusing to hide existing logs."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc == 0
+    - storage_log_vg_check.rc == 0
+
+- name: Check whether /mnt/data is already mounted
+  become: true
+  ansible.builtin.command: mountpoint --quiet /mnt/data
+  register: storage_data_mount_check
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Refuse an unexpected existing /mnt/data mount
+  ansible.builtin.assert:
+    that:
+      - storage_data_vg_check.rc == 0
+    fail_msg: "/mnt/data is already mounted but the expected vg_data volume group does not exist. Refusing to replace the mount."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Read current /mnt/data device identity
+  become: true
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --output, MAJ:MIN, --target, /mnt/data]
+  register: storage_current_mount_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Read expected data logical volume identity
+  become: true
+  ansible.builtin.command:
+    argv: [lsblk, --noheadings, --output, MAJ:MIN, /dev/vg_data/lv_data]
+  register: storage_expected_mount_device
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Refuse to replace an unrelated /mnt/data filesystem
+  ansible.builtin.assert:
+    that:
+      - storage_current_mount_device.stdout | trim == storage_expected_mount_device.stdout | trim
+    fail_msg: "/mnt/data is mounted from a device other than /dev/vg_data/lv_data. Refusing to hide existing data."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc == 0
+
+- name: Check new data disk signatures before changing either disk
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --no-act, "{{ storage_data_disk }}"]
+  register: storage_data_signatures
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+
+- name: Check new log disk signatures before changing either disk
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --no-act, "{{ storage_log_disk }}"]
+  register: storage_log_signatures
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
+
+- name: Refuse unsafe data disk signatures
+  ansible.builtin.assert:
+    that:
+      - storage_data_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
+    fail_msg: "Refusing to partition {{ storage_data_disk }} because it contains existing signatures. Set storage_allow_disk_wipe=true only after verifying that the disk can be erased."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+
+- name: Refuse unsafe log disk signatures
+  ansible.builtin.assert:
+    that:
+      - storage_log_signatures.stdout | trim == '' or storage_allow_disk_wipe | bool
+    fail_msg: "Refusing to partition {{ storage_log_disk }} because it contains existing signatures. Set storage_allow_disk_wipe=true only after verifying that the disk can be erased."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
+
+- name: Wipe selected data disk signatures when explicitly allowed
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --all, --force, "{{ storage_data_disk }}"]
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+    - storage_data_signatures.stdout | trim != ''
+    - storage_allow_disk_wipe | bool
+
+- name: Wipe selected log disk signatures when explicitly allowed
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --all, --force, "{{ storage_log_disk }}"]
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
+    - storage_log_signatures.stdout | trim != ''
+    - storage_allow_disk_wipe | bool
+
+- name: Look up rootless Docker account before mounting data disk
+  become: true
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ docker_rootless_user | default('docker') }}"]
+  register: storage_rootless_account
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+
+- name: Check system Docker service state when Docker management is disabled
+  become: true
+  ansible.builtin.command: systemctl is-active docker.service
+  register: storage_docker_service_state
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+
+- name: Check containerd service state when Docker management is disabled
+  become: true
+  ansible.builtin.command: systemctl is-active containerd.service
+  register: storage_containerd_service_state
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+
+- name: Check rootless Docker service state when Docker management is disabled
+  become: true
+  become_user: "{{ docker_rootless_user | default('docker') }}"
+  environment:
+    HOME: "{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}/bus"
+  ansible.builtin.command: systemctl --user is-active docker
+  register: storage_rootless_service_state
+  changed_when: false
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+    - storage_rootless_account.rc == 0
+
+- name: Refuse data disk migration while unmanaged Docker services are active
+  ansible.builtin.assert:
+    that:
+      - storage_docker_service_state.rc != 0
+      - storage_containerd_service_state.rc != 0
+      - storage_rootless_account.rc != 0 or storage_rootless_service_state.rc != 0
+    fail_msg: "Docker or containerd is active but docker_install=false. Enable Docker management or stop the existing runtime before provisioning /mnt/data."
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - not (docker_install | bool)
+
+- name: Configure data disk
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc != 0
+  block:
+    - name: Set data disk and partition path
+      ansible.builtin.set_fact:
+        storage_data_disk: "{{ storage_disks[0].name }}"
+        storage_data_partition: "{{ storage_disks[0].name }}{{ 'p' if storage_disks[0].name is search('nvme|mmcblk') else '' }}1"
+
+    - name: Stop rootless Docker before mounting data disk
+      become: true
+      become_user: "{{ docker_rootless_user | default('docker') }}"
+      environment:
+        HOME: "{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[5] }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}/bus"
+      ansible.builtin.systemd:
+        name: docker
+        scope: user
+        state: stopped
+      failed_when: false
+      when:
+        - storage_enabled | bool
+        - storage_disks | length >= 1
+        - storage_data_mount_check.rc != 0
+        - storage_rootless_account.rc == 0
+    
+    
+    - name: Stop system Docker and containerd before mounting data disk
+      become: true
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: [docker.service, docker.socket, containerd.service]
+      failed_when: false
+      when:
+        - storage_enabled | bool
+        - storage_disks | length >= 1
+        - storage_data_mount_check.rc != 0
+    
+    
+    - name: Create GPT partition table for data disk
+      become: true
+      community.general.parted:
+        device: "{{ storage_data_disk }}"
+        label: gpt
+        state: present
+
+    - name: Create data LVM partition
+      become: true
+      community.general.parted:
+        device: "{{ storage_data_disk }}"
+        number: 1
+        flags: [lvm]
+        part_start: 1MiB
+        part_end: "100%"
+        state: present
+
+    - name: Create data volume group
+      become: true
+      community.general.lvg:
+        vg: vg_data
+        pvs: "{{ storage_data_partition }}"
+
+    - name: Create data logical volume
+      become: true
+      community.general.lvol:
+        vg: vg_data
+        lv: lv_data
+        size: 100%FREE
+        shrink: false
+
+    - name: Create data filesystem
+      become: true
+      community.general.filesystem:
+        fstype: "{{ storage_data_fstype }}"
+        dev: /dev/vg_data/lv_data
+
+    - name: Create data mount directory
+      become: true
+      ansible.builtin.file:
+        path: /mnt/data
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+
+- name: Stop rootless Docker before mounting an existing data volume
+  become: true
+  become_user: "{{ docker_rootless_user | default('docker') }}"
+  environment:
+    HOME: "{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[5] }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ (storage_rootless_account.stdout | default('docker:x:0:0::/home/docker:/bin/bash')).split(':')[2] }}/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    state: stopped
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc == 0
+    - storage_data_mount_check.rc != 0
+    - storage_rootless_account.rc == 0
+
+- name: Stop system runtimes before mounting an existing data volume
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: [docker.service, docker.socket, containerd.service]
+  failed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_vg_check.rc == 0
+    - storage_data_mount_check.rc != 0
+
+- name: Configure dedicated log disk
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_vg_check.rc != 0
+  block:
+    - name: Set log disk and partition path
+      ansible.builtin.set_fact:
+        storage_log_disk: "{{ storage_disks[1].name }}"
+        storage_log_partition: "{{ storage_disks[1].name }}{{ 'p' if storage_disks[1].name is search('nvme|mmcblk') else '' }}1"
+
+    - name: Create GPT partition table for log disk
+      become: true
+      community.general.parted:
+        device: "{{ storage_log_disk }}"
+        label: gpt
+        state: present
+
+    - name: Create log LVM partition
+      become: true
+      community.general.parted:
+        device: "{{ storage_log_disk }}"
+        number: 1
+        flags: [lvm]
+        part_start: 1MiB
+        part_end: "100%"
+        state: present
+
+    - name: Create log volume group
+      become: true
+      community.general.lvg:
+        vg: vg_logs
+        pvs: "{{ storage_log_partition }}"
+
+    - name: Create log logical volume
+      become: true
+      community.general.lvol:
+        vg: vg_logs
+        lv: lv_varlog
+        size: 100%FREE
+        shrink: false
+
+    - name: Create log filesystem
+      become: true
+      community.general.filesystem:
+        fstype: ext4
+        dev: /dev/vg_logs/lv_varlog
+
+- name: Ensure data mount directory exists
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Check existing data directory contents before mounting
+  become: true
+  ansible.builtin.command:
+    argv: [find, /mnt/data, -mindepth, "1", -maxdepth, "1", -print, -quit]
+  register: storage_existing_data_contents
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+
+- name: Create temporary data migration mount directory
+  become: true
+  ansible.builtin.file:
+    path: /mnt/data-staging
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Mount data volume temporarily for existing data migration
+  become: true
+  ansible.posix.mount:
+    path: /mnt/data-staging
+    src: /dev/vg_data/lv_data
+    fstype: "{{ storage_data_fstype }}"
+    state: ephemeral
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Copy existing /mnt/data contents to the new data disk
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAXx, --numeric-ids, /mnt/data/, /mnt/data-staging/]
+  changed_when: true
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Unmount temporary data migration filesystem
+  become: true
+  ansible.posix.mount:
+    path: /mnt/data-staging
+    state: unmounted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+    - storage_data_mount_check.rc != 0
+    - storage_existing_data_contents.stdout | trim != ''
+
+- name: Mount data filesystem persistently
+  become: true
+  ansible.posix.mount:
+    path: /mnt/data
+    src: /dev/vg_data/lv_data
+    fstype: "{{ storage_data_fstype }}"
+    opts: defaults,nofail,x-systemd.device-timeout=30s
+    dump: "0"
+    passno: "2"
+    state: mounted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 1
+
+- name: Ensure systemd-journald waits for /var/log
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/system/systemd-journald.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Configure systemd-journald log mount dependency
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/systemd-journald.service.d/storage.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      RequiresMountsFor=/var/log
+  notify: Reload systemd
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Ensure rsyslog waits for /var/log
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/system/rsyslog.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Configure rsyslog log mount dependency
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/rsyslog.service.d/storage.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      RequiresMountsFor=/var/log
+  notify: Reload systemd
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+
+- name: Check existing /var/log contents before mounting
+  become: true
+  ansible.builtin.command:
+    argv: [find, /var/log, -mindepth, "1", -maxdepth, "1", -print, -quit]
+  register: storage_existing_log_contents
+  changed_when: false
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0
+
+- name: Create temporary log migration mount directory
+  become: true
+  ansible.builtin.file:
+    path: /mnt/log-disk
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Mount log volume temporarily for existing log migration
+  become: true
+  ansible.posix.mount:
+    path: /mnt/log-disk
+    src: /dev/vg_logs/lv_varlog
+    fstype: ext4
+    state: ephemeral
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Copy existing logs to the dedicated disk
+  become: true
+  ansible.builtin.command:
+    argv: [rsync, -aHAXx, --numeric-ids, /var/log/, /mnt/log-disk/]
+  changed_when: true
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Unmount temporary log migration filesystem
+  become: true
+  ansible.posix.mount:
+    path: /mnt/log-disk
+    state: unmounted
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2
+    - (storage_log_mount_check.rc != 0 or storage_log_vg_check.rc != 0)
+    - storage_existing_log_contents.stdout | trim != ''
+
+- name: Mount dedicated log filesystem at /var/log
+  become: true
+  ansible.posix.mount:
+    path: /var/log
+    src: /dev/vg_logs/lv_varlog
+    fstype: ext4
+    opts: defaults
+    dump: "0"
+    passno: "2"
+    state: mounted
+  notify:
+    - Restart systemd-journald
+    - Restart rsyslog
+  when:
+    - storage_enabled | bool
+    - storage_disks | length >= 2

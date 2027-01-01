@@ -16,16 +16,6 @@ on:
         required: true
         default: false
         type: boolean
-      runner:
-        description: "Runner Image"
-        required: true    
-        type: choice
-        default: "ubuntu-latest"
-        options:
-          - ubuntu-latest
-          - ubuntu-22.04
-          - ubuntu-22.04-arm
-          - ubuntu-24.04-arm
 
       ansible_verbose:
         description: "Verbose mode"
@@ -34,7 +24,7 @@ on:
         type: boolean
 jobs:
   lint:
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     outputs:
       lint_success: ${{ steps.lint_check.outputs.lint_success }}
       python-version: ${{ matrix.python-version }}
@@ -77,10 +67,38 @@ jobs:
          with:
            sarif_file: results.sarif
 
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install Ansible
+        run: python -m pip install --upgrade pip ansible
+
+      - name: Install required collections
+        run: ansible-galaxy collection install -r collections/requirements.yml
+
+      - name: Validate Bash bootstrap syntax
+        run: bash -n standalone_ansible_playbook.sh
+
+      - name: Validate PowerShell bootstrap syntax
+        run: |
+          pwsh -NoLogo -NoProfile -Command '$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("standalone_ansible_playbook.ps1", [ref]$tokens, [ref]$errors) > $null; if ($errors.Count -gt 0) { $errors | Format-List; exit 1 }'
+
+      - name: Validate playbook syntax
+        run: |
+          ansible-playbook --syntax-check -i inventory site.yml
+          ansible-playbook --syntax-check -i inventory tests/syntax-debian.yml
+
   playbook:
     needs: lint
     if: ${{ inputs.run_playbook == true }}
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

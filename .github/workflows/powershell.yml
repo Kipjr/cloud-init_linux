@@ -11,7 +11,7 @@ name: PSScriptAnalyzer
 
 on:
   push:
-    branches: [ "dev" ]
+    branches: [ "dev", "feature/debian-ansible-provisioning" ]
     paths:
       - '**/*.ps1'
   pull_request:

@@ -1,34 +1,29 @@
 ---
-- name: Debian 12 specific task
+- name: Debian 12 specific tasks
   ansible.builtin.debug:
     msg: "Running tasks for Debian 12"
 
-- name: Disk Configuration
-  when: deb12_run_task_disk
-  ansible.builtin.import_tasks: packages/main.yml
-  tags:
-    - packages
+- name: Configure storage
+  when: deb12_run_task_disk | bool
+  ansible.builtin.import_tasks: storage/main.yml
+  tags: [storage, disk]
 
-- name: Packages
-  when: deb12_run_task_packages
+- name: Install packages
+  when: deb12_run_task_packages | bool
   ansible.builtin.import_tasks: packages/main.yml
-  tags:
-    - packages
+  tags: [packages]
 
-- name: Docker
-  when: deb12_run_task_docker
+- name: Configure Docker and containerd
+  when: deb12_run_task_docker | bool and docker_install | bool
   ansible.builtin.import_tasks: docker/main.yml
-  tags:
-    - docker
+  tags: [docker]
 
-- name: Configuration
-  when: deb12_run_task_configuration
+- name: Configure system
+  when: deb12_run_task_configuration | bool
   ansible.builtin.import_tasks: configuration/main.yml
-  tags:
-    - configure
+  tags: [configure]
 
-- name: Security
-  when: deb12_run_task_security
+- name: Configure security
+  when: deb12_run_task_security | bool
   ansible.builtin.import_tasks: security/main.yml
-  tags:
-    - security
+  tags: [security]

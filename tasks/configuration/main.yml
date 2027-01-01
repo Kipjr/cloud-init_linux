@@ -146,5 +146,5 @@
 #    - name: Symlink ~/.local/share/docker to /mnt/disk2/data/docker
 #      file:
 #        src: /mnt/disk2/data/docker
-#        dest: /home/{{ ansible_user_id }}/.local/share/docker
+#        dest: /home/{{ ansible_facts['user_id'] }}/.local/share/docker
 #        state: link
