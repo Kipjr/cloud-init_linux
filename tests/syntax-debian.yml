@@ -3,4 +3,4 @@
   hosts: all
   gather_facts: false
   tasks:
-    - ansible.builtin.import_tasks: ../tasks/category/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/main.yml
