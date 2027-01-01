@@ -54,10 +54,14 @@
     fail_msg: "No SSH public key exists for {{ admin_username }}. Supply admin_ssh_authorized_keys or provision a key before applying SSH hardening."
 
 - name: Apply CIS Level 1 baseline for Debian 12
-  become: true
   ansible.builtin.include_role:
+    apply:
+      become: true
     name: ansible-lockdown.deb12-cis
   vars:
+    setup_audit: true
+    run_audit: true
+    audit_only: false
     deb12cis_level_1: true
     deb12cis_level_2: false
     deb12cis_disruption_high: false
@@ -65,10 +69,14 @@
   when: cis_l1_enabled | bool and ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '12'
 
 - name: Apply CIS Level 1 baseline for Debian 13
-  become: true
   ansible.builtin.include_role:
+    apply:
+      become: true
     name: ansible-lockdown.deb13-cis
   vars:
+    setup_audit: true
+    run_audit: true
+    audit_only: false
     deb13cis_level_1: true
     deb13cis_level_2: false
     deb13cis_disruption_high: false
@@ -76,10 +84,14 @@
   when: cis_l1_enabled | bool and ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '13'
 
 - name: Apply CIS Level 1 baseline for Ubuntu 24.04
-  become: true
   ansible.builtin.include_role:
+    apply:
+      become: true
     name: ansible-lockdown.ubuntu24-cis
   vars:
+    setup_audit: true
+    run_audit: true
+    audit_only: false
     ubtu24cis_level_1: true
     ubtu24cis_level_2: false
     ubtu24cis_disruption_high: false
@@ -87,10 +99,14 @@
   when: cis_l1_enabled | bool and ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] == '24.04'
 
 - name: Apply CIS Level 1 baseline for Ubuntu 26.04
-  become: true
   ansible.builtin.include_role:
+    apply:
+      become: true
     name: ansible-lockdown.ubuntu26-cis
   vars:
+    setup_audit: true
+    run_audit: true
+    audit_only: false
     ubtu26cis_level_1: true
     ubtu26cis_level_2: false
     ubtu26cis_disruption_high: false

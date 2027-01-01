@@ -74,6 +74,7 @@
       - storage_available_ids | length < 4 or storage_available_ids == [2, 3, 4, 5]
       - storage_available_ids | length == 0 or storage_scsi_map['2'].bytes >= (storage_scsi_map.values() | map(attribute='bytes') | max)
       - storage_available_ids | length == 0 or storage_scsi_map['2'].bytes > (storage_os_disk_size.stdout | int)
+      - storage_available_ids | length < 2 or (storage_os_disk_size.stdout | int) >= (storage_scsi_map.values() | rejectattr('path', 'equalto', storage_scsi_map['2'].path) | map(attribute='bytes') | max)
     fail_msg: >-
       Extra disks must use contiguous SCSI target IDs 2, 3, 4 and 5.
       Target 2 is /mnt/data, 3 is /var/log, 4 is /home, and 5 is /var/log/audit.
