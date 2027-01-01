@@ -25,5 +25,9 @@
     group: root
     mode: "0600"
     content: "{{ netplan_configuration | to_nice_yaml(indent=2) }}"
-    validate: "netplan generate --debug"
   notify: Apply Netplan
+
+- name: Validate installed Netplan configuration
+  become: true
+  ansible.builtin.command: netplan generate --debug
+  changed_when: false
