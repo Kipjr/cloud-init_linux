@@ -52,6 +52,13 @@
   register: root_source
   changed_when: false
 
+- name: Resolve physical devices that contain the root filesystem
+  become: true
+  ansible.builtin.command:
+    argv: [lsblk, --inverse, --noheadings, --paths, --output, PATH, "{{ root_source.stdout }}"]
+  register: root_device_ancestry
+  changed_when: false
+
 - name: Check target disk signatures
   become: true
   ansible.builtin.command:
@@ -67,6 +74,7 @@
       - item.rc == 0
       - item.stdout | trim in ['', 'gpt']
       - item.item.value not in root_source.stdout
+      - item.item.value not in root_device_ancestry.stdout_lines
     fail_msg: "Refusing to modify {{ item.item.value }}. Only blank disks or GPT disks initialized by this playbook are accepted."
   loop: "{{ disk_signatures.results }}"
 
