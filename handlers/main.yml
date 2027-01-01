@@ -39,4 +39,5 @@
   ansible.builtin.systemd:
     name: docker
     scope: user
+    daemon_reload: true
     state: restarted
