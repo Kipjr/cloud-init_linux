@@ -34,6 +34,21 @@
   changed_when: false
   when: storage_enabled | bool
 
+- name: Read root filesystem type
+  become: true
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --output, FSTYPE, --target, /]
+  register: storage_root_fstype
+  changed_when: false
+  when: storage_enabled | bool
+
+- name: Require ext4 on the existing root filesystem
+  ansible.builtin.assert:
+    that:
+      - storage_root_fstype.stdout | trim == 'ext4'
+    fail_msg: "The existing root filesystem must be ext4. The playbook will not reformat or convert it."
+  when: storage_enabled | bool
+
 - name: Initialize SCSI target-to-disk map
   ansible.builtin.set_fact:
     storage_scsi_map: {}
@@ -50,7 +65,7 @@
           }
         })
       }}
-  loop: "{{ storage_lsblk.stdout_lines }}"
+  loop: "{{ storage_lsblk.stdout_lines | default([]) }}"
   when:
     - storage_enabled | bool
     - item.split() | length == 4
@@ -259,6 +274,14 @@
     mode: "0700"
   when: storage_enabled | bool and '3' in storage_scsi_map and storage_log_is_mounted.rc != 0
 
+- name: Read dedicated log filesystem UUID
+  become: true
+  ansible.builtin.command:
+    argv: [blkid, -s, UUID, -o, value, "{{ storage_scsi_map['3'].path }}{{ 'p' if storage_scsi_map['3'].path is search('nvme|mmcblk') else '' }}1"]
+  register: storage_log_uuid
+  changed_when: false
+  when: storage_enabled | bool and '3' in storage_scsi_map
+
 - name: Stage current log files before mounting dedicated log disk
   become: true
   ansible.builtin.command:
@@ -282,7 +305,7 @@
   become: true
   ansible.posix.mount:
     path: /var/log
-    src: "{{ storage_scsi_map['3'].path }}{{ 'p' if storage_scsi_map['3'].path is search('nvme|mmcblk') else '' }}1"
+    src: "UUID={{ storage_log_uuid.stdout | trim }}"
     fstype: ext4
     opts: defaults,noatime,nodev,nosuid
     state: mounted
@@ -398,6 +421,14 @@
     dev: "{{ storage_scsi_map['5'].path }}{{ 'p' if storage_scsi_map['5'].path is search('nvme|mmcblk') else '' }}1"
   when: storage_enabled | bool and '5' in storage_scsi_map
 
+- name: Read dedicated audit filesystem UUID
+  become: true
+  ansible.builtin.command:
+    argv: [blkid, -s, UUID, -o, value, "{{ storage_scsi_map['5'].path }}{{ 'p' if storage_scsi_map['5'].path is search('nvme|mmcblk') else '' }}1"]
+  register: storage_audit_uuid
+  changed_when: false
+  when: storage_enabled | bool and '5' in storage_scsi_map
+
 - name: Ensure audit directory exists
   become: true
   ansible.builtin.file:
@@ -428,7 +459,7 @@
   become: true
   ansible.posix.mount:
     path: /var/log/audit
-    src: "{{ storage_scsi_map['5'].path }}{{ 'p' if storage_scsi_map['5'].path is search('nvme|mmcblk') else '' }}1"
+    src: "UUID={{ storage_audit_uuid.stdout | trim }}"
     fstype: ext4
     opts: defaults,noatime,nodev,nosuid,noexec
     state: mounted
