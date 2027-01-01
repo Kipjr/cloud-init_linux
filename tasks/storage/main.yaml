@@ -35,6 +35,19 @@
     fail_msg: "SCSI ID 2 must be the largest additional disk and is reserved for /mnt/data."
   when: scsi_disks | length > 1
 
+- name: Require the data disk to be larger than the OS disk
+  ansible.builtin.assert:
+    that:
+      - scsi_disk_sizes['2'] > root_disk_size | int
+    fail_msg: "SCSI ID 2 must be larger than the OS disk."
+
+- name: Require the OS disk to be second largest
+  ansible.builtin.assert:
+    that:
+      - root_disk_size | int > (scsi_disk_sizes | dict2items | rejectattr('key', 'equalto', '2') | map(attribute='value') | max)
+    fail_msg: "The OS disk must be the second-largest disk. SCSI ID 2 is reserved for the largest data disk."
+  when: scsi_disks | length > 1
+
 - name: Validate SCSI disk assignments
   ansible.builtin.assert:
     that:
@@ -58,6 +71,34 @@
     argv: [lsblk, --inverse, --noheadings, --paths, --output, PATH, "{{ root_source.stdout }}"]
   register: root_device_ancestry
   changed_when: false
+
+- name: Resolve physical OS disk devices
+  become: true
+  ansible.builtin.shell: |
+    set -o pipefail
+    lsblk --inverse --noheadings --paths --output PATH,TYPE "{{ root_source.stdout }}" |
+      awk '$2 == "disk" { print $1 }'
+  args:
+    executable: /bin/bash
+  register: root_physical_disks
+  changed_when: false
+
+- name: Require a local physical OS disk
+  ansible.builtin.assert:
+    that:
+      - root_physical_disks.stdout_lines | length > 0
+    fail_msg: "Unable to identify the physical OS disk from the root filesystem."
+
+- name: Read OS disk capacities
+  become: true
+  ansible.builtin.command: blockdev --getsize64 "{{ item }}"
+  loop: "{{ root_physical_disks.stdout_lines }}"
+  register: root_disk_capacity
+  changed_when: false
+
+- name: Determine OS disk capacity
+  ansible.builtin.set_fact:
+    root_disk_size: "{{ root_disk_capacity.results | map(attribute='stdout') | map('int') | max }}"
 
 - name: Check target disk signatures
   become: true
