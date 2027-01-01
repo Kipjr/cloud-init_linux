@@ -134,8 +134,9 @@
 - name: Install disk utilities
   become: true
   ansible.builtin.apt:
-    name: [parted, lvm2, xfsprogs, e2fsprogs]
+    name: [parted, lvm2, xfsprogs, e2fsprogs, rsync]
     state: present
+    update_cache: true
 
 - name: Create data GPT partition table
   become: true

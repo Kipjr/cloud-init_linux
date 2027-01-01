@@ -1,11 +1,11 @@
 ---
-- name: Configure required packages
-  ansible.builtin.import_tasks: packages/main.yaml
-  tags: [packages]
-
 - name: Configure additional disks and filesystems
   ansible.builtin.import_tasks: storage/main.yaml
   tags: [storage]
+
+- name: Configure required packages
+  ansible.builtin.import_tasks: packages/main.yaml
+  tags: [packages]
 
 - name: Configure administrative and Docker users
   ansible.builtin.import_tasks: accounts/main.yaml
