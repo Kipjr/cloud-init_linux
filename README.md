@@ -1,93 +1,84 @@
 # cloud-init_linux
-[![Ansible](https://github.com/Kipjr/cloud-init_linux/actions/workflows/ansible.yml/badge.svg)](https://github.com/Kipjr/cloud-init_linux/actions/workflows/ansible.yml)
 
-Cloud-Init for
+Ansible provisioning for secure rootless Docker VMs.
 
-`Ubuntu 24.04 LTS 	Noble Numbat (trixie 13)`
+## Supported operating systems
+- Debian 12
+- Debian 13
+- Ubuntu Server 24.04 LTS
+- Ubuntu Server 26.04 LTS
 
-`Ubuntu 22.04 LTS 	Jammy Jellyfish (bookworm 12)`
+The playbook rejects all other operating systems. It does not install or configure the OS.
 
-`Debian 12 (bookworm)`
+## Disk layout
+Attach the OS disk separately. The playbook never selects it by size and never initializes it.
 
-_~Debian 13 (trixie)~ - When available on ansible-lockdown.._
+| SCSI ID | Purpose | Layout |
+|---:|---|---|
+| 2 | Data (largest additional disk) | GPT, LVM, XFS, `/mnt/data` |
+| 3 | Logs | 8 GiB ext4, `/var/log` |
+| 4 | Home | LVM, ext4, `/home` |
+| 5 | Audit | 4 GiB ext4, `/var/log/audit` |
 
-# Usage
+| VM disks | Result |
+|---:|---|
+| 2 | OS + data. Home, logs and audit stay on OS filesystem. |
+| 3 | OS + data + logs. Audit stays inside `/var/log`. |
+| 4 | OS + data + logs + home. Audit stays inside `/var/log`. |
+| 5 | All dedicated filesystems. |
 
-### Use with Semaphore
-- Fill in every property within Semaphore UI
-- Fill Envirionment Variables / Extra Vars with:
-```json
-{
-  "ansible_become_user": "root",
-  "ansible_become_method": "sudo",
-  "docker_type": "rootless",
-  "portainer_agent": true,
-  "portainer_host": true,
+Disk IDs must be contiguous from 2. Additional disks must be blank on first run. Existing GPT disks are accepted for repeat runs. Back up the VM before provisioning.
 
-  "ubtu22_vm": true,
-  "ubtu22_run_task_disk": true,
-  "ubtu22_run_task_packages": true,
-  "ubtu22_pkg_webmin": true,
-  "ubtu22_pkg_snmp": true,
-  "ubtu22_run_task_docker": true,
-  "ubtu22_run_task_configuration": true,
-  "ubtu22_run_task_security": true,
-  "ubtu22_runcis": false,
+`/tmp` is a 1 GiB tmpfs with `nosuid`, `nodev` and `noexec`.
 
-  "ubtu24_vm": true,
-  "ubtu24_run_task_disk": true,
-  "ubtu24_run_task_packages": true,
-  "ubtu24_pkg_webmin": true,
-  "ubtu24_pkg_snmp": true,
-  "ubtu24_run_task_docker": true
-  "ubtu24_run_task_configuration": true,
-  "ubtu24_run_task_security": true,
-  "ubtu24_runcis": false,
+## Accounts
+Set `PREDEFINED_ADMIN_USERNAME`, `PREDEFINED_DOCKER_USERNAME` and `PREDEFINED_ADMIN_SSH_KEYS` as Ansible variables.
+- Admin account: UID 1001; member of `sudo` and the Docker group.
+- Docker account: UID 2001; primary group GID 2001; runs rootless Docker.
+- Both accounts can edit Docker and containerd data under `/mnt/data` through group ownership and ACLs.
 
-  "deb12_vm": true,
-  "deb12_run_task_disk": true,
-  "deb12_run_task_packages": true,
-  "deb12_pkg_webmin": true,
-  "deb12_pkg_snmp": true,
-  "deb12_run_task_docker": true
-  "deb12_run_task_configuration": true,
-  "deb12_run_task_security": true,
-  "deb12_runcis": false
+## Required configuration
+- `PREDEFINED_ADMIN_USERNAME`
+- `PREDEFINED_DOCKER_USERNAME`
+- `PREDEFINED_ADMIN_SSH_KEYS`: list of public SSH keys for the administrator.
+- `remote_syslog_server`: remote syslog host or IP.
+- `netplan_configuration`: complete Netplan YAML mapping.
 
-}
+Example extra-vars:
+```yaml
+PREDEFINED_ADMIN_USERNAME: adminuser
+PREDEFINED_DOCKER_USERNAME: docker
+PREDEFINED_ADMIN_SSH_KEYS:
+  - ssh-ed25519 AAAA... administrator@workstation
+remote_syslog_server: 192.0.2.10
+netplan_configuration:
+  network:
+    version: 2
+    ethernets:
+      ens18:
+        dhcp4: true
+        dhcp6: false
 ```
-### Use standalone (Installs Ansible and executes playbook)
-- Bash `standalone_ansible_playbook.sh` 
-- Powershell Core: `standalone_ansible_playbook.ps1`
 
-### Use with Proxmox Cloud-Init: 
-- Build template
-  - Do stuff..
-  - Use as base image:
-    - `https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img`
-    - `https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img`
-    - Resize image:
-      - `qemu-img resize jammy-server-cloudimg-amd64.img 8G`
-      - `qemu-img resize noble-server-cloudimg-amd64.img 8G`
-- Execute somewhere `./proxmox/new_ci-config.sh`
-- Store 'ci-config-userdata.yaml' in Proxmox Snippets
-- Store 'ci-config-vendor.yaml' in Proxmox Snippets
-- Update your template VM:
-  - `qm set <vmid> --cicustom "user=local:snippets/ci-config-userdata.yaml"`
-  - `qm set <vmid> --cicustom "vendor=local:snippets/ci-config-vendor.yaml"`
+The playbook does not guess interface names or network addressing. It writes the supplied mapping to `/etc/netplan/99-cloud-init-linux.yaml`.
 
-### Use Raw:
-- `https://raw.githubusercontent.com/Kipjr/cloud-init_linux/master/site.yml`
+## Security
+- CIS Level 1 server remediation through Ansible-Lockdown roles.
+- SSH public-key authentication only. Root login, password authentication, TCP forwarding and agent forwarding are disabled.
+- AppArmor and auditd enabled.
+- rsyslog forwards logs to the configured remote server using TCP by default.
+- unattended-upgrades installs updates automatically. Automatic reboot is disabled.
+- Microsoft Defender for Endpoint (`mdatp`) is installed from Microsoft's package repository.
+- Docker Engine runs rootless. Rootful Docker service and socket are disabled.
+- Docker and containerd persistent data is stored under `/mnt/data`.
 
-# Recommended partition layout 
-| Mount Point      | Size               | Filesystem (Recommended) | Remarks                                                                                                  |
-| ---------------- | ------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `/`              | 32 GB              | ext4                     | Root filesystem. Sufficient for base OS, packages, updates.                                              |
-| `/home`          | 8 GB               | ext4                     | User data isolation.                                                                                     |
-| `/var`           | 8 GB               | ext4                     | Variable state data. Logs excluded. Monitor space usage.                                                 |
-| `/var/log`       | 8 GB               | ext4                     | Log isolation to prevent root exhaustion.                                                                |
-| `/var/log/audit` | 4 GB               | ext4                     | Dedicated audit trail partition (auditd). Prevents log flooding impact.                                  |
-| `/var/tmp`       | 1 GB               | ext4                     | Persistent temp storage across reboots.                                                                  |
-| `/tmp`           | 1 GB               | ext4 or tmpfs            | Ephemeral temp storage. Prefer `tmpfs` if RAM allows.                                                    |
-| `/opt/data`      | x GB + remainder   | ext4 or XFS              | Primary persistent data storage.                                                                         |
+CIS remediation can change system behaviour. Validate the selected role and resulting baseline in a disposable VM before production use.
 
+## Run
+```bash
+ansible-galaxy collection install -r collections/requirements.yml
+ansible-galaxy role install -r roles/requirements.yml
+ansible-playbook -i inventory site.yml --ask-become-pass
+```
+
+Task entry point: `tasks/category/main.yaml`. Each category is in `tasks/<category>/main.yaml`.

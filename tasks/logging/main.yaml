@@ -1,0 +1,42 @@
+---
+- name: Require remote syslog destination
+  ansible.builtin.assert:
+    that:
+      - remote_syslog_server is defined
+      - remote_syslog_server | length > 0
+      - remote_syslog_protocol | default('tcp') in ['tcp', 'udp']
+      - remote_syslog_port | default(514) | int > 0
+
+- name: Install rsyslog
+  become: true
+  ansible.builtin.apt:
+    name: rsyslog
+    state: present
+
+- name: Configure forwarding to remote syslog
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/rsyslog.d/60-remote-forwarding.conf
+    owner: root
+    group: root
+    mode: "0640"
+    content: |
+      action(
+        type="omfwd"
+        target="{{ remote_syslog_server }}"
+        port="{{ remote_syslog_port | default(514) }}"
+        protocol="{{ remote_syslog_protocol | default('tcp') }}"
+        template="RSYSLOG_SyslogProtocol23Format"
+        action.resumeRetryCount="-1"
+        queue.type="LinkedList"
+        queue.filename="remoteForward"
+        queue.saveOnShutdown="on"
+      )
+  notify: Restart rsyslog
+
+- name: Enable rsyslog
+  become: true
+  ansible.builtin.systemd:
+    name: rsyslog
+    enabled: true
+    state: started

@@ -1,109 +1,33 @@
 name: Ansible
 
-on: 
+on:
   push:
     paths:
       - '**.yml'
+      - '**.yaml'
       - '**.sh'
       - '**.ps1'
-    branches-ignore:
-      - master
   pull_request:
   workflow_dispatch:
-    inputs:
-      run_playbook:
-        description: "Run Playbook?"
-        required: true
-        default: false
-        type: boolean
-      runner:
-        description: "Runner Image"
-        required: true    
-        type: choice
-        default: "ubuntu-latest"
-        options:
-          - ubuntu-latest
-          - ubuntu-22.04
-          - ubuntu-22.04-arm
-          - ubuntu-24.04-arm
 
-      ansible_verbose:
-        description: "Verbose mode"
-        required: true
-        default: false
-        type: boolean
+permissions:
+  contents: read
+
 jobs:
   lint:
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    outputs:
-      lint_success: ${{ steps.lint_check.outputs.lint_success }}
-      python-version: ${{ matrix.python-version }}
-    permissions:
-      security-events: write
-    strategy:
-      matrix:
-        python-version: ["3.13"]
-
+    runs-on: ubuntu-latest
     steps:
-       - uses: actions/checkout@v6
-       
-       - name: Set up Python
-         uses: actions/setup-python@v6
-         with:
-           python-version: ${{ matrix.python-version }}
-           cache: "pip"
-           cache-dependency-path: |
-             .github/**/requirements.txt
-
-       - name: Install pip packages
-         run: |
-           pip install -r ${{github.workspace}}/.github/workflows/requirements.txt
-
-       - name: Run ansible-lint
-         id: lint_check
-         continue-on-error: true
-         run: |
-           ansible-lint -v --exclude .github proxmox \
-             -f sarif --sarif-file results.sarif \
-             --nocolor --offline | tee results.sarif
-
-       - name: Show lint result
-         run: |
-           echo "event_name: ${{ github.event_name }}"
-           echo "lint_result: ${{ steps.lint_check.outcome }}"
-       
-       - name: Upload SARIF file
-         uses: github/codeql-action/upload-sarif@v4
-         with:
-           sarif_file: results.sarif
-
-  playbook:
-    needs: lint
-    if: ${{ inputs.run_playbook == true }}
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          python-version: ${{ needs.lint.outputs.python-version }}
-          cache: "pip"
-
-      - name: Install Ansible
+          python-version: '3.13'
+      - name: Install Ansible and lint dependencies
+        run: python -m pip install ansible ansible-lint
+      - name: Install collections and roles
         run: |
-          python -m pip install --upgrade pip
-          pip install ansible
-
-      - name: Run Ansible Playbook
-        if: ${{ inputs.ansible_verbose == false }}
-        run: ansible-playbook -i inventory site.yml
-
-      - name: Show ansible facte
-        if: ${{ inputs.ansible_verbose == true }}
-        run: ansible all -i inventory -m ansible.builtin.setup
-
-      - name: Run Ansible Playbook (verbose)
-        if: ${{ inputs.ansible_verbose == true }}
-        run: ansible-playbook -i inventory -vvvv site.yml
+          ansible-galaxy collection install -r collections/requirements.yml
+          ansible-galaxy role install -r roles/requirements.yml
+      - name: Run ansible-lint
+        run: ansible-lint site.yml tasks/category tasks/accounts tasks/storage tasks/network tasks/updates tasks/logging tasks/security tasks/microsoft tasks/docker tasks/packages handlers
+      - name: Check playbook syntax
+        run: ansible-playbook -i inventory site.yml --syntax-check

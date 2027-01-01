@@ -1,46 +1,12 @@
 ---
-- name: Write gathered facts to a file
-  ansible.builtin.copy:
-    mode: "0644"
-    content: "{{ ansible_facts | to_nice_json }}"
-    dest: "/tmp/ansible_facts_{{ inventory_hostname }}.json"
+- name: Validate supported operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+      - (ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] in ['12', '13']) or
+        (ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] in ['24.04', '26.04'])
+    fail_msg: "Supported operating systems: Debian 12/13 and Ubuntu 24.04/26.04 only."
+  tags: [always]
 
-- name: Flatten hostvars and put into facts
-  ansible.builtin.set_fact:
-    "{{ item.key }}": "{{ item.value }}"
-  loop: "{{ hostvars[inventory_hostname]['all']['hosts']['localhost'] | dict2items }}"
-
-- name: Display current hostvars
-  ansible.builtin.debug:
-    msg: "var=hostvars[inventory_hostname]['all']"
-- name: Get my current environment
-  ansible.builtin.set_fact:
-    in_pipeline: "{{ ansible_env.RUNNER_ENVIRONMENT | default('') in ['github-hosted', 'self-hosted'] }}"
-
-- name: Display current environment
-  ansible.builtin.debug:
-    msg: "Running in pipeline: {{ in_pipeline }}"
-
-- name: Include Debian 12 tasks
-  ansible.builtin.include_tasks: debian12.yml
-  when:
-    - ansible_facts['distribution'] == "Debian"
-    - ansible_facts['distribution_version'] is version("12", "==")
-
-- name: Include Debian 13 tasks
-  ansible.builtin.include_tasks: debian13.yml
-  when:
-    - ansible_facts['distribution'] == "Debian"
-    - ansible_facts['distribution_version'] is version("13.3", "==")
-
-- name: Include Ubuntu 22.04 tasks
-  ansible.builtin.include_tasks: ubuntu2204.yml
-  when:
-    - ansible_facts['distribution'] == "Ubuntu"
-    - ansible_facts['distribution_version'] is version("22.04", "==")
-
-- name: Include Ubuntu 24.04 tasks
-  ansible.builtin.include_tasks: ubuntu2404.yml
-  when:
-    - ansible_facts['distribution'] == "Ubuntu"
-    - ansible_facts['distribution_version'] is version("24.04", "==")
+- name: Load categorized provisioning tasks
+  ansible.builtin.import_tasks: category/main.yaml

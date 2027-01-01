@@ -1,9 +1,9 @@
 ---
-
-- name: Linux Installer
+- name: Provision secure Docker VM
   hosts: all
   gather_facts: true
+  become: true
   environment:
-    PATH: /home/{{ ansible_env.USER }}/.local/bin:{{ ansible_env.PATH }}
+    PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   roles:
     - role: "{{ playbook_dir }}"

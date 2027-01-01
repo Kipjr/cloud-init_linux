@@ -1,0 +1,76 @@
+---
+- name: Require predefined account names and administrator SSH keys
+  ansible.builtin.assert:
+    that:
+      - PREDEFINED_ADMIN_USERNAME is defined
+      - PREDEFINED_ADMIN_USERNAME | length > 0
+      - PREDEFINED_DOCKER_USERNAME is defined
+      - PREDEFINED_DOCKER_USERNAME | length > 0
+      - PREDEFINED_ADMIN_USERNAME != PREDEFINED_DOCKER_USERNAME
+      - PREDEFINED_ADMIN_SSH_KEYS is defined
+      - PREDEFINED_ADMIN_SSH_KEYS | length > 0
+    fail_msg: "Set both predefined usernames and at least one PREDEFINED_ADMIN_SSH_KEYS entry before disabling SSH password authentication."
+
+- name: Create shared Docker group
+  become: true
+  ansible.builtin.group:
+    name: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    gid: 2001
+    state: present
+
+- name: Create administrator account
+  become: true
+  ansible.builtin.user:
+    name: "{{ PREDEFINED_ADMIN_USERNAME }}"
+    uid: 1001
+    groups: [sudo, "{{ PREDEFINED_DOCKER_USERNAME }}"]
+    append: true
+    shell: /bin/bash
+    create_home: true
+    state: present
+
+- name: Create rootless Docker account
+  become: true
+  ansible.builtin.user:
+    name: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    uid: 2001
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    groups: ["{{ PREDEFINED_DOCKER_USERNAME }}"]
+    append: false
+    shell: /bin/bash
+    create_home: true
+    state: present
+
+- name: Install administrator SSH public keys
+  become: true
+  ansible.posix.authorized_key:
+    user: "{{ PREDEFINED_ADMIN_USERNAME }}"
+    key: "{{ item }}"
+    state: present
+    exclusive: false
+  loop: "{{ PREDEFINED_ADMIN_SSH_KEYS }}"
+
+- name: Set shared group permissions on Docker account home
+  become: true
+  ansible.builtin.file:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    state: directory
+    owner: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    mode: "2770"
+
+- name: Install ACL tools
+  become: true
+  ansible.builtin.apt:
+    name: acl
+    state: present
+
+- name: Set default ACLs on Docker account home
+  become: true
+  ansible.builtin.command:
+    argv:
+      - setfacl
+      - -m
+      - "u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx,d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
+      - "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+  changed_when: true

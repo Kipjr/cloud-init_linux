@@ -1,0 +1,202 @@
+---
+- name: Require data filesystem
+  ansible.builtin.command: mountpoint -q /mnt/data
+  changed_when: false
+
+- name: Validate rootless Docker mode
+  ansible.builtin.assert:
+    that:
+      - docker_type | default('rootless') == 'rootless'
+      - PREDEFINED_DOCKER_USERNAME is defined
+    fail_msg: "This VM profile provisions rootless Docker only."
+
+- name: Install Docker repository prerequisites
+  become: true
+  ansible.builtin.apt:
+    name: [ca-certificates, curl]
+    state: present
+    update_cache: true
+
+- name: Create Docker APT keyring directory
+  become: true
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download Docker repository signing key
+  become: true
+  ansible.builtin.get_url:
+    url: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+    dest: /etc/apt/keyrings/docker.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure Docker APT repository
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/docker.sources
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}
+      Suites: {{ ansible_facts['distribution_release'] }}
+      Components: stable
+      Signed-By: /etc/apt/keyrings/docker.asc
+
+- name: Install Docker Engine and rootless dependencies
+  become: true
+  ansible.builtin.apt:
+    name:
+      - uidmap
+      - dbus-user-session
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+      - docker-ce-rootless-extras
+    state: present
+    update_cache: true
+
+- name: Create persistent Docker and containerd directories
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    mode: "2770"
+  loop:
+    - /mnt/data/docker
+    - "/mnt/data/docker/users/{{ PREDEFINED_DOCKER_USERNAME }}"
+    - "/mnt/data/docker/config/{{ PREDEFINED_DOCKER_USERNAME }}"
+    - /mnt/data/containerd
+    - "/mnt/data/containerd/users/{{ PREDEFINED_DOCKER_USERNAME }}"
+
+- name: Configure system containerd root on data disk
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/containerd/config.toml
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      version = 2
+      root = "/mnt/data/containerd"
+      state = "/run/containerd"
+      [grpc]
+        address = "/run/containerd/containerd.sock"
+  notify: Restart containerd
+
+- name: Disable rootful Docker services
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: [docker.service, docker.socket]
+  failed_when: false
+
+- name: Create Docker user config parent
+  become: true
+  ansible.builtin.file:
+    path: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.config"
+    state: directory
+    owner: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    mode: "0750"
+
+- name: Link Docker user configuration to data disk
+  become: true
+  ansible.builtin.file:
+    src: "/mnt/data/docker/config/{{ PREDEFINED_DOCKER_USERNAME }}"
+    dest: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.config/docker"
+    state: link
+    force: true
+
+- name: Link user containerd data to data disk
+  become: true
+  ansible.builtin.file:
+    src: "/mnt/data/containerd/users/{{ PREDEFINED_DOCKER_USERNAME }}"
+    dest: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.local/share/containerd"
+    state: link
+    force: true
+
+- name: Configure rootless Docker daemon
+  become: true
+  ansible.builtin.copy:
+    dest: "/mnt/data/docker/config/{{ PREDEFINED_DOCKER_USERNAME }}/daemon.json"
+    owner: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    mode: "0660"
+    content: |
+      {
+        "data-root": "/mnt/data/docker/users/{{ PREDEFINED_DOCKER_USERNAME }}",
+        "log-driver": "local",
+        "live-restore": true
+      }
+
+- name: Enable lingering for Docker user
+  become: true
+  ansible.builtin.command: loginctl enable-linger "{{ PREDEFINED_DOCKER_USERNAME }}"
+  changed_when: true
+
+- name: Start Docker user systemd manager
+  become: true
+  ansible.builtin.systemd:
+    name: "user@2001.service"
+    state: started
+
+- name: Install rootless Docker user service
+  become: true
+  become_user: "{{ PREDEFINED_DOCKER_USERNAME }}"
+  environment:
+    HOME: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    XDG_RUNTIME_DIR: "/run/user/2001"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/2001/bus"
+  ansible.builtin.command: dockerd-rootless-setuptool.sh install
+  args:
+    creates: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.config/systemd/user/docker.service"
+
+- name: Configure rootless Docker user service environment
+  become: true
+  ansible.builtin.copy:
+    dest: "/home/{{ PREDEFINED_DOCKER_USERNAME }}/.config/systemd/user/docker.service.d/override.conf"
+    owner: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    group: "{{ PREDEFINED_DOCKER_USERNAME }}"
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false
+  notify: Restart rootless Docker
+
+- name: Enable rootless Docker service
+  become: true
+  become_user: "{{ PREDEFINED_DOCKER_USERNAME }}"
+  environment:
+    HOME: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    XDG_RUNTIME_DIR: "/run/user/2001"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/2001/bus"
+  ansible.builtin.systemd:
+    name: docker
+    scope: user
+    enabled: true
+    state: started
+
+- name: Grant administrator and Docker group access to Docker and containerd data
+  become: true
+  ansible.builtin.command:
+    argv: [setfacl, -R, -m, "u:{{ PREDEFINED_ADMIN_USERNAME }}:rwX,g:{{ PREDEFINED_DOCKER_USERNAME }}:rwX", /mnt/data/docker, /mnt/data/containerd]
+  changed_when: true
+
+- name: Set inherited ACLs on Docker and containerd data
+  become: true
+  ansible.builtin.command:
+    argv: [setfacl, -R, -m, "d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx", /mnt/data/docker, /mnt/data/containerd]
+  changed_when: true

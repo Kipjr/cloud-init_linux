@@ -1,0 +1,269 @@
+---
+- name: Resolve additional disks by SCSI target IDs 2-5
+  become: true
+  ansible.builtin.shell: |
+    set -euo pipefail
+    find /dev/disk/by-path -maxdepth 1 -type l \( -name '*-scsi-0:*:{{ item }}:0' -o -name '*-scsi-0:{{ item }}:0' \) -print -quit | xargs -r readlink -f
+  args:
+    executable: /bin/bash
+  loop: [2, 3, 4, 5]
+  register: scsi_disk_lookup
+  changed_when: false
+
+- name: Build SCSI disk map
+  ansible.builtin.set_fact:
+    scsi_disks: "{{ scsi_disks | default({}) | combine({item.item | string: item.stdout}) }}"
+  loop: "{{ scsi_disk_lookup.results }}"
+  when: item.stdout | length > 0
+
+- name: Validate SCSI disk assignments
+  ansible.builtin.assert:
+    that:
+      - scsi_disks is defined
+      - "'2' in scsi_disks"
+      - scsi_disks | length in [1, 2, 3, 4]
+      - "'3' not in scsi_disks or '2' in scsi_disks"
+      - "'4' not in scsi_disks or '3' in scsi_disks"
+      - "'5' not in scsi_disks or '4' in scsi_disks"
+    fail_msg: "Attach additional disks using SCSI IDs 2=data, 3=logs, 4=home, 5=audit."
+
+- name: Read root filesystem source
+  become: true
+  ansible.builtin.command: findmnt -n -o SOURCE /
+  register: root_source
+  changed_when: false
+
+- name: Check target disk signatures
+  become: true
+  ansible.builtin.command:
+    argv: [wipefs, --noheadings, --output, TYPE, "{{ item.value }}"]
+  loop: "{{ scsi_disks | dict2items }}"
+  register: disk_signatures
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to modify non-blank disks or root device
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - item.stdout | trim in ['', 'gpt']
+      - item.item.value not in root_source.stdout
+    fail_msg: "Refusing to modify {{ item.item.value }}. Only blank disks or GPT disks initialized by this playbook are accepted."
+  loop: "{{ disk_signatures.results }}"
+
+- name: Install disk utilities
+  become: true
+  ansible.builtin.apt:
+    name: [parted, lvm2, xfsprogs, e2fsprogs]
+    state: present
+
+- name: Create data GPT partition table
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['2'] }}"
+    label: gpt
+
+- name: Create data partition
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['2'] }}"
+    number: 1
+    state: present
+    part_start: 1MiB
+    part_end: 100%
+
+- name: Set data partition path
+  ansible.builtin.set_fact:
+    data_partition_path: "{{ scsi_disks['2'] }}{{ 'p' if scsi_disks['2'] is search('nvme|mmcblk') else '' }}1"
+
+- name: Create data LVM physical volume
+  become: true
+  community.general.lvm_pv:
+    device: "{{ data_partition_path }}"
+
+- name: Create data volume group
+  become: true
+  community.general.lvg:
+    vg: vg_data
+    pvs: "{{ data_partition_path }}"
+
+- name: Create data logical volume
+  become: true
+  community.general.lvol:
+    vg: vg_data
+    lv: lv_data
+    size: 100%FREE
+    shrink: false
+
+- name: Format data logical volume as XFS
+  become: true
+  community.general.filesystem:
+    fstype: xfs
+    dev: /dev/vg_data/lv_data
+
+- name: Mount data filesystem
+  become: true
+  ansible.posix.mount:
+    path: /mnt/data
+    src: /dev/vg_data/lv_data
+    fstype: xfs
+    opts: defaults,noatime
+    state: mounted
+
+- name: Create log partition table
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['3'] }}"
+    label: gpt
+  when: "'3' in scsi_disks"
+
+- name: Create 8 GiB log partition
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['3'] }}"
+    number: 1
+    state: present
+    part_start: 1MiB
+    part_end: 8GiB
+  when: "'3' in scsi_disks"
+
+- name: Set log partition path
+  ansible.builtin.set_fact:
+    log_partition_path: "{{ scsi_disks['3'] }}{{ 'p' if scsi_disks['3'] is search('nvme|mmcblk') else '' }}1"
+  when: "'3' in scsi_disks"
+
+- name: Format log partition as ext4
+  become: true
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ log_partition_path }}"
+  when: "'3' in scsi_disks"
+
+- name: Mount log filesystem
+  become: true
+  ansible.posix.mount:
+    path: /var/log
+    src: "{{ log_partition_path }}"
+    fstype: ext4
+    opts: defaults,nodev,nosuid,noexec
+    state: mounted
+  when: "'3' in scsi_disks"
+
+- name: Create home partition table
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['4'] }}"
+    label: gpt
+  when: "'4' in scsi_disks"
+
+- name: Create home partition
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['4'] }}"
+    number: 1
+    state: present
+    part_start: 1MiB
+    part_end: 100%
+  when: "'4' in scsi_disks"
+
+- name: Set home partition path
+  ansible.builtin.set_fact:
+    home_partition_path: "{{ scsi_disks['4'] }}{{ 'p' if scsi_disks['4'] is search('nvme|mmcblk') else '' }}1"
+  when: "'4' in scsi_disks"
+
+- name: Create home LVM physical volume
+  become: true
+  community.general.lvm_pv:
+    device: "{{ home_partition_path }}"
+  when: "'4' in scsi_disks"
+
+- name: Create home volume group
+  become: true
+  community.general.lvg:
+    vg: vg_home
+    pvs: "{{ home_partition_path }}"
+  when: "'4' in scsi_disks"
+
+- name: Create home logical volume
+  become: true
+  community.general.lvol:
+    vg: vg_home
+    lv: lv_home
+    size: 100%FREE
+    shrink: false
+  when: "'4' in scsi_disks"
+
+- name: Format home logical volume as ext4
+  become: true
+  community.general.filesystem:
+    fstype: ext4
+    dev: /dev/vg_home/lv_home
+  when: "'4' in scsi_disks"
+
+- name: Mount home filesystem
+  become: true
+  ansible.posix.mount:
+    path: /home
+    src: /dev/vg_home/lv_home
+    fstype: ext4
+    opts: defaults,nodev,nosuid
+    state: mounted
+  when: "'4' in scsi_disks"
+
+- name: Create audit partition table
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['5'] }}"
+    label: gpt
+  when: "'5' in scsi_disks"
+
+- name: Create 4 GiB audit partition
+  become: true
+  community.general.parted:
+    device: "{{ scsi_disks['5'] }}"
+    number: 1
+    state: present
+    part_start: 1MiB
+    part_end: 4GiB
+  when: "'5' in scsi_disks"
+
+- name: Set audit partition path
+  ansible.builtin.set_fact:
+    audit_partition_path: "{{ scsi_disks['5'] }}{{ 'p' if scsi_disks['5'] is search('nvme|mmcblk') else '' }}1"
+  when: "'5' in scsi_disks"
+
+- name: Format audit partition as ext4
+  become: true
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ audit_partition_path }}"
+  when: "'5' in scsi_disks"
+
+- name: Mount audit filesystem
+  become: true
+  ansible.posix.mount:
+    path: /var/log/audit
+    src: "{{ audit_partition_path }}"
+    fstype: ext4
+    opts: defaults,nodev,nosuid,noexec
+    state: mounted
+  when: "'5' in scsi_disks"
+
+- name: Ensure audit directory exists without dedicated audit disk
+  become: true
+  ansible.builtin.file:
+    path: /var/log/audit
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  when: "'5' not in scsi_disks"
+
+- name: Mount one GiB tmpfs on /tmp
+  become: true
+  ansible.posix.mount:
+    path: /tmp
+    src: tmpfs
+    fstype: tmpfs
+    opts: rw,nosuid,nodev,noexec,size=1G,mode=1777
+    state: mounted

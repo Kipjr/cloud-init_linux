@@ -1,0 +1,36 @@
+---
+- name: Configure required packages
+  ansible.builtin.import_tasks: packages/main.yaml
+  tags: [packages]
+
+- name: Configure additional disks and filesystems
+  ansible.builtin.import_tasks: storage/main.yaml
+  tags: [storage]
+
+- name: Configure administrative and Docker users
+  ansible.builtin.import_tasks: accounts/main.yaml
+  tags: [accounts]
+
+- name: Configure network with Netplan
+  ansible.builtin.import_tasks: network/main.yaml
+  tags: [network]
+
+- name: Configure automatic updates
+  ansible.builtin.import_tasks: updates/main.yaml
+  tags: [updates]
+
+- name: Configure remote logging
+  ansible.builtin.import_tasks: logging/main.yaml
+  tags: [logging]
+
+- name: Apply CIS Level 1 baseline and SSH hardening
+  ansible.builtin.import_tasks: security/main.yaml
+  tags: [security]
+
+- name: Install Microsoft Defender for Endpoint
+  ansible.builtin.import_tasks: microsoft/main.yaml
+  tags: [microsoft]
+
+- name: Configure rootless Docker and containerd
+  ansible.builtin.import_tasks: docker/main.yaml
+  tags: [docker]
