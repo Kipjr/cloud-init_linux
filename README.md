@@ -82,3 +82,5 @@ ansible-playbook -i inventory site.yml --ask-become-pass
 ```
 
 Task entry point: `tasks/category/main.yaml`. Each category is in `tasks/<category>/main.yaml`.
+
+CI checks Ansible lint and playbook syntax. It does not execute disk provisioning against a VM.
