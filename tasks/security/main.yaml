@@ -36,10 +36,14 @@
     apply:
       tags: [level1-server]
   vars:
+    deb12cis_level_1: true
     deb12cis_level_2: false
+    deb13cis_level_1: true
     deb13cis_level_2: false
-    ubuntu24cis_level_2: false
-    ubuntu26cis_level_2: false
+    ubtu24cis_level_1: true
+    ubtu24cis_level_2: false
+    ubtu26cis_level_1: true
+    ubtu26cis_level_2: false
     setup_audit: true
     run_audit: true
   tags: [cis]
