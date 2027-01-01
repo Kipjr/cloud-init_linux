@@ -272,7 +272,7 @@
     owner: root
     group: root
     mode: "0700"
-  when: storage_enabled | bool and '3' in storage_scsi_map and storage_log_is_mounted.rc != 0
+  when: storage_enabled | bool and '3' in storage_scsi_map
 
 - name: Read dedicated log filesystem UUID
   become: true
@@ -309,14 +309,15 @@
     fstype: ext4
     opts: defaults,noatime,nodev,nosuid
     state: mounted
-  when: storage_enabled | bool and '3' in storage_scsi_map and storage_log_is_mounted.rc != 0
+  when: storage_enabled | bool and '3' in storage_scsi_map
 
-- name: Restore log files onto dedicated log filesystem
+- name: Restore missing log files onto dedicated log filesystem
   become: true
   ansible.builtin.command:
-    argv: [rsync, -aHAXx, /mnt/var-log-staging/, /var/log/]
-  when: storage_enabled | bool and '3' in storage_scsi_map and storage_log_is_mounted.rc != 0
-  changed_when: true
+    argv: [rsync, -aHAXx, --ignore-existing, --itemize-changes, /mnt/var-log-staging/, /var/log/]
+  register: storage_log_restore
+  when: storage_enabled | bool and '3' in storage_scsi_map
+  changed_when: storage_log_restore.stdout | length > 0
 
 - name: Create GPT partition table on home disk
   become: true
@@ -362,6 +363,14 @@
     dev: "/dev/{{ storage_home_vg }}/{{ storage_home_lv }}"
   when: storage_enabled | bool and '4' in storage_scsi_map
 
+- name: Check whether /home is already a mount point
+  become: true
+  ansible.builtin.command: mountpoint --quiet /home
+  register: storage_home_is_mounted
+  changed_when: false
+  failed_when: false
+  when: storage_enabled | bool and '4' in storage_scsi_map
+
 - name: Ensure home staging directory exists
   become: true
   ansible.builtin.file:
@@ -376,8 +385,20 @@
   become: true
   ansible.builtin.command:
     argv: [rsync, -aHAXx, /home/, /mnt/home-staging/]
-  when: storage_enabled | bool and '4' in storage_scsi_map
+  args:
+    creates: /mnt/home-staging/.cloud-init-linux-staged
+  when: storage_enabled | bool and '4' in storage_scsi_map and storage_home_is_mounted.rc != 0
   changed_when: true
+
+- name: Create home staging marker
+  become: true
+  ansible.builtin.file:
+    path: /mnt/home-staging/.cloud-init-linux-staged
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when: storage_enabled | bool and '4' in storage_scsi_map and storage_home_is_mounted.rc != 0
 
 - name: Mount dedicated home filesystem
   become: true
@@ -389,12 +410,13 @@
     state: mounted
   when: storage_enabled | bool and '4' in storage_scsi_map
 
-- name: Restore home files onto dedicated home filesystem
+- name: Restore missing home files onto dedicated home filesystem
   become: true
   ansible.builtin.command:
-    argv: [rsync, -aHAXx, /mnt/home-staging/, /home/]
+    argv: [rsync, -aHAXx, --ignore-existing, --itemize-changes, /mnt/home-staging/, /home/]
+  register: storage_home_restore
   when: storage_enabled | bool and '4' in storage_scsi_map
-  changed_when: true
+  changed_when: storage_home_restore.stdout | length > 0
 
 - name: Create GPT partition table on audit disk
   become: true
@@ -438,6 +460,14 @@
     group: root
     mode: "0700"
 
+- name: Check whether /var/log/audit is already a mount point
+  become: true
+  ansible.builtin.command: mountpoint --quiet /var/log/audit
+  register: storage_audit_is_mounted
+  changed_when: false
+  failed_when: false
+  when: storage_enabled | bool and '5' in storage_scsi_map
+
 - name: Ensure audit staging directory exists
   become: true
   ansible.builtin.file:
@@ -452,8 +482,20 @@
   become: true
   ansible.builtin.command:
     argv: [rsync, -aHAXx, /var/log/audit/, /mnt/audit-staging/]
-  when: storage_enabled | bool and '5' in storage_scsi_map
+  args:
+    creates: /mnt/audit-staging/.cloud-init-linux-staged
+  when: storage_enabled | bool and '5' in storage_scsi_map and storage_audit_is_mounted.rc != 0
   changed_when: true
+
+- name: Create audit staging marker
+  become: true
+  ansible.builtin.file:
+    path: /mnt/audit-staging/.cloud-init-linux-staged
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when: storage_enabled | bool and '5' in storage_scsi_map and storage_audit_is_mounted.rc != 0
 
 - name: Mount dedicated audit filesystem
   become: true
@@ -465,9 +507,10 @@
     state: mounted
   when: storage_enabled | bool and '5' in storage_scsi_map
 
-- name: Restore audit logs onto dedicated audit filesystem
+- name: Restore missing audit logs onto dedicated audit filesystem
   become: true
   ansible.builtin.command:
-    argv: [rsync, -aHAXx, /mnt/audit-staging/, /var/log/audit/]
+    argv: [rsync, -aHAXx, --ignore-existing, --itemize-changes, /mnt/audit-staging/, /var/log/audit/]
+  register: storage_audit_restore
   when: storage_enabled | bool and '5' in storage_scsi_map
-  changed_when: true
+  changed_when: storage_audit_restore.stdout | length > 0
