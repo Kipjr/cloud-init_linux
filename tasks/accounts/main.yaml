@@ -71,6 +71,12 @@
     argv:
       - setfacl
       - -m
-      - "u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx,d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
+      - "u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx"
+      - -m
+      - "g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
+      - -m
+      - "d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx"
+      - -m
+      - "d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
       - "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
   changed_when: true
