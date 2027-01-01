@@ -110,6 +110,20 @@
     opts: defaults,noatime
     state: mounted
 
+- name: Create temporary migration directories on data filesystem
+  become: true
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - /mnt/data/.bootstrap
+    - /mnt/data/.bootstrap/home
+    - /mnt/data/.bootstrap/var-log
+    - /mnt/data/.bootstrap/audit
+
 - name: Check whether existing log and home mounts are already active
   become: true
   ansible.builtin.command: "findmnt -rn -M {{ item }}"
