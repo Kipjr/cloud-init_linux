@@ -3,12 +3,12 @@
   hosts: all
   gather_facts: false
   tasks:
-    - ansible.builtin.import_tasks: ../tasks/network/main.yml
-    - ansible.builtin.import_tasks: ../tasks/storage/main.yml
-    - ansible.builtin.import_tasks: ../tasks/accounts/main.yml
-    - ansible.builtin.import_tasks: ../tasks/packages/main.yml
-    - ansible.builtin.import_tasks: ../tasks/docker/main.yml
-    - ansible.builtin.import_tasks: ../tasks/logging/main.yml
-    - ansible.builtin.import_tasks: ../tasks/updates/main.yml
-    - ansible.builtin.import_tasks: ../tasks/security/main.yml
-    - ansible.builtin.import_tasks: ../tasks/configuration/main.yml
+    - ansible.builtin.import_tasks: ../tasks/storage/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/packages/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/accounts/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/network/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/updates/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/logging/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/security/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/microsoft/main.yaml
+    - ansible.builtin.import_tasks: ../tasks/docker/main.yaml

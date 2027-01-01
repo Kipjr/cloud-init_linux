@@ -1,74 +1,86 @@
 # cloud-init_linux
 
-Ansible provisioning for secure Docker rootless virtual machines.
+Ansible provisioning for secure rootless Docker VMs.
 
 ## Supported operating systems
+- Debian 12
+- Debian 13
+- Ubuntu Server 24.04 LTS
+- Ubuntu Server 26.04 LTS
 
-- Debian 12 and 13
-- Ubuntu 24.04 and 26.04
+The playbook rejects all other operating systems. It does not install or configure the OS.
 
-All other distributions and releases are rejected before provisioning. The playbook does not install or modify the operating system.
+## Disk layout
+The OS disk is identified from the mounted root filesystem. The playbook never repartitions or formats it. It validates that the data disk is largest and the OS disk is second largest.
 
-## Storage design
-
-The OS disk is detected from the device backing `/` and is never selected for partitioning. Additional disks use fixed SCSI target IDs:
-
-| SCSI ID | Mount | Layout |
+| SCSI ID | Purpose | Layout |
 |---:|---|---|
-| 2 | `/mnt/data` | Largest disk, LVM, XFS, all free space |
-| 3 | `/var/log` | 8 GiB, ext4 |
-| 4 | `/home` | LVM, 8 GiB logical volume, ext4 |
-| 5 | `/var/log/audit` | 4 GiB, ext4 |
+| 2 | Data (largest additional disk) | GPT, LVM, XFS, `/mnt/data` |
+| 3 | Logs | 8 GiB ext4, `/var/log` |
+| 4 | Home | LVM, ext4, `/home` |
+| 5 | Audit | 4 GiB ext4, `/var/log/audit` |
 
-The data disk must be larger than the OS disk and the largest selected data disk. IDs must be contiguous.
-
-| Extra disks | Result |
+| VM disks | Result |
 |---:|---|
-| 1 (ID 2) | Data; logs, home and audit remain on OS disk |
-| 2 (IDs 2–3) | Data and logs; audit remains inside log filesystem; home remains on OS disk |
-| 3 (IDs 2–4) | Data, logs and home; audit remains inside log filesystem |
-| 4 (IDs 2–5) | Separate data, logs, home and audit filesystems |
+| 2 | OS + data. Home, logs and audit stay on OS filesystem. |
+| 3 | OS + data + logs. Audit stays inside `/var/log`. |
+| 4 | OS + data + logs + home. Audit stays inside `/var/log`. |
+| 5 | All dedicated filesystems. |
 
-The playbook expects uninitialized disks. Existing signatures stop provisioning by default. Set `storage_allow_disk_wipe: true` only for an intentional first-time disk wipe. Do not leave it enabled as a routine setting.
+Disk IDs must be contiguous from 2. Additional disks must be blank on first run. Existing GPT disks are accepted for repeat runs. Existing filesystem signatures are not erased. Back up the VM before provisioning.
 
-`/tmp` is mounted as a 1 GiB tmpfs. The OS root filesystem is left in place.
+`/tmp` is a 1 GiB tmpfs with `nosuid`, `nodev` and `noexec`.
 
 ## Accounts
+Set `PREDEFINED_ADMIN_USERNAME`, `PREDEFINED_DOCKER_USERNAME` and `PREDEFINED_ADMIN_SSH_KEYS` as Ansible variables.
+- Admin account: UID 1001; member of `sudo` and the Docker group.
+- Docker account: UID 2001; primary group GID 2001; runs rootless Docker.
+- Both accounts can edit Docker configuration, Compose files and rootless containerd user data under `/mnt/data` through group ownership and ACLs. System containerd state remains root-owned and inaccessible to the Docker account.
 
-| Account | UID | Primary group GID | Membership |
-|---|---:|---:|---|
-| `PREDEFINED_ADMIN_USERNAME` | 1001 | 1001 | sudo and Docker shared group |
-| `PREDEFINED_DOCKER_USERNAME` | 2001 | 2001 | Docker shared group |
+## Required configuration
+- `PREDEFINED_ADMIN_USERNAME`
+- `PREDEFINED_DOCKER_USERNAME`
+- `PREDEFINED_ADMIN_SSH_KEYS`: list of public SSH keys for the administrator.
+- `remote_syslog_server`: remote syslog host or IP.
+- `netplan_configuration`: complete Netplan YAML mapping.
 
-Set Ansible variables `PREDEFINED_ADMIN_USERNAME` and `PREDEFINED_DOCKER_USERNAME`. Defaults are `admin` and `docker`. Both users can edit shared Docker configuration and Compose files. Rootless Docker runtime data remains private to the Docker account.
+Example extra-vars:
+```yaml
+PREDEFINED_ADMIN_USERNAME: adminuser
+PREDEFINED_DOCKER_USERNAME: docker
+PREDEFINED_ADMIN_SSH_KEYS:
+  - ssh-ed25519 AAAA... administrator@workstation
+remote_syslog_server: 192.0.2.10
+netplan_configuration:
+  network:
+    version: 2
+    ethernets:
+      ens18:
+        dhcp4: true
+        dhcp6: false
+```
 
-## Security and operations
+The playbook does not guess interface names or network addressing. It writes the supplied mapping to `/etc/netplan/99-cloud-init-linux.yaml`.
 
-- CIS Level 1 is enabled by default for all four supported OS releases.
-- SSH uses public-key authentication only. Root login and password authentication are disabled.
-- Supply `admin_ssh_authorized_keys` or ensure the provisioning account has an `authorized_keys` file. Its keys are copied to the admin account.
-- Automatic APT updates use `unattended-upgrades`.
-- rsyslog forwards events to `remote_syslog_server` over TCP. Default: `192.168.2.100:514`.
-- Microsoft Defender for Endpoint (`mdatp`) is installed by default on x86_64. Tenant onboarding is separate.
-- Netplan manages the primary interface. DHCP is the default.
-- Docker, rootless Docker and containerd data are stored below `/mnt/data`.
+## Security
+- CIS Level 1 server remediation through Ansible-Lockdown roles.
+- SSH public-key authentication only. Root login, password authentication, TCP forwarding and agent forwarding are disabled.
+- AppArmor and auditd enabled.
+- rsyslog forwards logs to the configured remote server using TCP by default.
+- unattended-upgrades installs updates automatically. Automatic reboot is disabled.
+- Microsoft Defender for Endpoint (`mdatp`) is installed from Microsoft's package repository. Tenant onboarding is a separate step.
+- Docker Engine runs rootless. Rootful Docker service and socket are disabled.
+- Docker and containerd persistent data is stored under `/mnt/data`.
 
-## Main variables
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `cis_l1_enabled` | `true` | Apply CIS Level 1 |
-| `remote_syslog_server` | `192.168.2.100` | Remote syslog destination |
-| `storage_allow_disk_wipe` | `false` | Permit erasing unexpected signatures |
-| `docker_install` | `true` | Install Docker Engine |
-| `docker_type` | `rootless` | Docker mode |
-| `mdatp_install` | `true` | Install Microsoft Defender |
-| `netplan_dhcp4` | `true` | DHCP on primary interface |
+CIS remediation can change system behaviour. Validate the selected role and resulting baseline in a disposable VM before production use.
 
 ## Run
+```bash
+ansible-galaxy collection install -r collections/requirements.yml
+ansible-galaxy role install -r roles/requirements.yml
+ansible-playbook -i inventory site.yml --ask-become-pass
+```
 
-- Semaphore: use `site.yml`, configure become as root, and install collections from `collections/requirements.yml`.
-- Bash: `standalone_ansible_playbook.sh`.
-- PowerShell 7: `standalone_ansible_playbook.ps1`.
+Task entry point: `tasks/category/main.yaml`. Each category is in `tasks/<category>/main.yaml`.
 
-See [Debian/Ubuntu provisioning details](docs/debian-provisioning.md).
+CI checks Ansible lint and playbook syntax. It does not execute disk provisioning against a VM.

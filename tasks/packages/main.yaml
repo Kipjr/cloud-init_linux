@@ -1,0 +1,27 @@
+---
+- name: Install base VM packages
+  become: true
+  ansible.builtin.apt:
+    update_cache: true
+    state: present
+    name:
+      - acl
+      - apparmor
+      - auditd
+      - ca-certificates
+      - curl
+      - dbus-user-session
+      - ethtool
+      - e2fsprogs
+      - gnupg
+      - jq
+      - lvm2
+      - netplan.io
+      - openssh-server
+      - parted
+      - rsync
+      - rsyslog
+      - sudo
+      - uidmap
+      - unattended-upgrades
+      - xfsprogs

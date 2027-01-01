@@ -1,65 +1,14 @@
 ---
-# Identity
-admin_username: "{{ PREDEFINED_ADMIN_USERNAME | default('admin') }}"
-admin_uid: 1001
-admin_primary_gid: 1001
-docker_rootless_user: "{{ PREDEFINED_DOCKER_USERNAME | default('docker') }}"
-docker_rootless_uid: 2001
-docker_shared_gid: 2001
-docker_shared_group: "{{ docker_rootless_user }}"
-
-# Supported operating systems only: Debian 12/13 and Ubuntu 24.04/26.04.
-cis_l1_enabled: true
-remote_syslog_server: "192.168.2.100"
-remote_syslog_port: 514
+# VM profile: Debian 12/13 and Ubuntu 24.04/26.04 only.
+docker_type: rootless
+cis_level: 1
 remote_syslog_protocol: tcp
-
-# Storage devices use SCSI target IDs, independent of /dev/sdX enumeration.
-storage_enabled: true
-storage_scsi_ids:
+remote_syslog_port: 514
+tmpfs_size: 1G
+docker_data_root: /mnt/data/docker
+containerd_data_root: /mnt/data/containerd
+disk_scsi_ids:
   data: 2
   logs: 3
   home: 4
   audit: 5
-storage_allow_disk_wipe: false
-storage_data_fstype: xfs
-storage_data_vg: vg_data
-storage_data_lv: lv_data
-storage_home_vg: vg_home
-storage_home_lv: lv_home
-storage_log_size: 8G
-storage_home_size: 100%FREE
-storage_audit_size: 4G
-storage_tmp_size: 1G
-
-# Rootless Docker and containerd must remain on /mnt/data.
-docker_install: true
-docker_type: rootless
-docker_rootless_subuid_start: 200000
-docker_rootless_subuid_count: 65536
-docker_data_root: /mnt/data/docker
-docker_rootless_data_root: /mnt/data/docker-rootless
-containerd_root: /mnt/data/containerd
-dockhand_install: true
-dockhand_port: 3000
-dockhand_image: fnsys/dockhand:latest
-
-# Optional packages
-pkg_webmin: false
-pkg_snmp: false
-pkg_pwsh: false
-mdatp_install: true
-vm: true
-
-# SSH hardening. Supply authorized keys through cloud-init or admin_ssh_authorized_keys.
-ssh_password_authentication: false
-ssh_permit_root_login: "no"
-admin_ssh_authorized_keys: []
-
-# Netplan: DHCP by default. Override with a static netplan definition when required.
-netplan_enabled: true
-netplan_interface: "{{ ansible_facts['default_ipv4']['interface'] | default('') }}"
-netplan_dhcp4: true
-netplan_addresses: []
-netplan_gateway4: ""
-netplan_nameservers: []

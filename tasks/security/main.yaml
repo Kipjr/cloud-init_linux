@@ -1,0 +1,89 @@
+---
+- name: Select CIS remediation role for supported operating system
+  ansible.builtin.set_fact:
+    cis_role_name: >-
+      {{
+        'ansible-lockdown.deb12-cis' if ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '12'
+        else 'ansible-lockdown.deb13-cis' if ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '13'
+        else 'ansible-lockdown.ubuntu24-cis' if ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_version'] == '24.04'
+        else 'ansible-lockdown.ubuntu26-cis'
+      }}
+
+- name: Install security and audit packages
+  become: true
+  ansible.builtin.apt:
+    name: [auditd, audispd-plugins, apparmor, apparmor-utils, openssh-server, libpam-pwquality]
+    state: present
+    update_cache: true
+
+- name: Enable AppArmor
+  become: true
+  ansible.builtin.systemd:
+    name: apparmor
+    enabled: true
+    state: started
+
+- name: Enable audit daemon
+  become: true
+  ansible.builtin.systemd:
+    name: auditd
+    enabled: true
+    state: started
+
+- name: Apply CIS Level 1 server baseline
+  ansible.builtin.include_role:
+    name: "{{ cis_role_name }}"
+    apply:
+      tags: [level1-server]
+  vars:
+    deb12cis_level_1: true
+    deb12cis_level_2: false
+    deb13cis_level_1: true
+    deb13cis_level_2: false
+    ubtu24cis_level_1: true
+    ubtu24cis_level_2: false
+    ubtu26cis_level_1: true
+    ubtu26cis_level_2: false
+    setup_audit: true
+    run_audit: true
+  tags: [cis, level1-server]
+
+- name: Configure secure SSH daemon defaults
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-cloud-init-linux-hardening.conf
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      AuthenticationMethods publickey
+      PermitEmptyPasswords no
+      X11Forwarding no
+      AllowAgentForwarding no
+      AllowTcpForwarding no
+      PermitTunnel no
+      GatewayPorts no
+      MaxAuthTries 3
+      MaxSessions 5
+      LoginGraceTime 30
+      ClientAliveInterval 300
+      ClientAliveCountMax 2
+      LogLevel VERBOSE
+      UsePAM yes
+  notify: Validate and restart SSH
+
+- name: Validate SSH configuration before enabling service
+  become: true
+  ansible.builtin.command: sshd -t
+  changed_when: false
+
+- name: Enable SSH service
+  become: true
+  ansible.builtin.systemd:
+    name: ssh
+    enabled: true
+    state: started

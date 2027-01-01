@@ -1,0 +1,33 @@
+---
+- name: Require Netplan on Ubuntu and Debian
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+
+- name: Install Netplan
+  become: true
+  ansible.builtin.apt:
+    name: netplan.io
+    state: present
+
+- name: Do not overwrite network configuration without explicit Netplan input
+  ansible.builtin.assert:
+    that:
+      - netplan_configuration is defined
+      - netplan_configuration | length > 0
+    fail_msg: "Define netplan_configuration as a complete Netplan YAML mapping. Existing network config is not replaced automatically."
+
+- name: Configure Netplan
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/netplan/99-cloud-init-linux.yaml
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ netplan_configuration | to_nice_yaml(indent=2) }}"
+  notify: Apply Netplan
+
+- name: Validate installed Netplan configuration
+  become: true
+  ansible.builtin.command: netplan generate --debug
+  changed_when: false

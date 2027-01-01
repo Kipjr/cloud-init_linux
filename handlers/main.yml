@@ -1,59 +1,43 @@
 ---
-- name: Reload systemd
-  become: true
-  ansible.builtin.systemd:
-    daemon_reload: true
-
-- name: Restart Docker
-  become: true
-  ansible.builtin.service:
-    name: docker
-    state: restarted
-
-- name: Restart containerd
-  become: true
-  ansible.builtin.service:
-    name: containerd
-    state: restarted
-
-- name: Restart rsyslog
-  become: true
-  ansible.builtin.service:
-    name: rsyslog
-    state: restarted
-
 - name: Apply Netplan
   become: true
   ansible.builtin.command: netplan apply
+  changed_when: true
+
+- name: Restart rsyslog
+  become: true
+  ansible.builtin.systemd:
+    name: rsyslog
+    state: restarted
 
 - name: Validate and restart SSH
   become: true
   ansible.builtin.command: sshd -t
+  changed_when: false
   notify: Restart SSH
 
 - name: Restart SSH
   become: true
-  ansible.builtin.service:
+  ansible.builtin.systemd:
     name: ssh
     state: restarted
 
-- name: Reload rootless Docker systemd
+- name: Restart containerd
   become: true
-  become_user: "{{ docker_rootless_user }}"
-  environment:
-    HOME: "/home/{{ docker_rootless_user }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid }}/bus"
-  ansible.builtin.command: systemctl --user daemon-reload
+  ansible.builtin.systemd:
+    name: containerd
+    enabled: true
+    state: restarted
 
 - name: Restart rootless Docker
   become: true
-  become_user: "{{ docker_rootless_user }}"
+  become_user: "{{ PREDEFINED_DOCKER_USERNAME }}"
   environment:
-    HOME: "/home/{{ docker_rootless_user }}"
-    XDG_RUNTIME_DIR: "/run/user/{{ docker_rootless_uid }}"
-    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ docker_rootless_uid }}/bus"
+    HOME: "/home/{{ PREDEFINED_DOCKER_USERNAME }}"
+    XDG_RUNTIME_DIR: "/run/user/2001"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/2001/bus"
   ansible.builtin.systemd:
     name: docker
     scope: user
+    daemon_reload: true
     state: restarted

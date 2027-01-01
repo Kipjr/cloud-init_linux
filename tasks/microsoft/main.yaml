@@ -1,0 +1,35 @@
+---
+- name: Set Microsoft repository path
+  ansible.builtin.set_fact:
+    microsoft_repo_path: >-
+      {{
+        'debian/' ~ ansible_facts['distribution_major_version']
+        if ansible_facts['distribution'] == 'Debian'
+        else 'ubuntu/' ~ ansible_facts['distribution_version']
+      }}
+
+- name: Configure Microsoft package repository
+  become: true
+  ansible.builtin.get_url:
+    url: "https://packages.microsoft.com/config/{{ microsoft_repo_path }}/packages-microsoft-prod.deb"
+    dest: /tmp/packages-microsoft-prod.deb
+    mode: "0644"
+
+- name: Install Microsoft package repository
+  become: true
+  ansible.builtin.apt:
+    deb: /tmp/packages-microsoft-prod.deb
+
+- name: Install Microsoft Defender for Endpoint
+  become: true
+  ansible.builtin.apt:
+    name: mdatp
+    state: present
+    update_cache: true
+
+- name: Enable Microsoft Defender for Endpoint
+  become: true
+  ansible.builtin.systemd:
+    name: mdatp
+    enabled: true
+    state: started

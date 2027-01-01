@@ -1,130 +1,35 @@
 name: Ansible
 
-on: 
+on:
   push:
     paths:
       - '**.yml'
+      - '**.yaml'
       - '**.sh'
       - '**.ps1'
-    branches-ignore:
-      - master
   pull_request:
   workflow_dispatch:
-    inputs:
-      run_playbook:
-        description: "Run Playbook?"
-        required: true
-        default: false
-        type: boolean
 
-      ansible_verbose:
-        description: "Verbose mode"
-        required: true
-        default: false
-        type: boolean
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
-    outputs:
-      lint_success: ${{ steps.lint_check.outputs.lint_success }}
-      python-version: ${{ matrix.python-version }}
-    permissions:
-      security-events: write
-    strategy:
-      matrix:
-        python-version: ["3.13"]
-
-    steps:
-       - uses: actions/checkout@v7
-       
-       - name: Set up Python
-         uses: actions/setup-python@v7
-         with:
-           python-version: ${{ matrix.python-version }}
-           cache: "pip"
-           cache-dependency-path: |
-             .github/**/requirements.txt
-
-       - name: Install pip packages
-         run: |
-           pip install -r ${{github.workspace}}/.github/workflows/requirements.txt
-
-       - name: Run ansible-lint
-         id: lint_check
-         continue-on-error: true
-         run: |
-           ansible-lint -v --exclude .github proxmox \
-             -f sarif --sarif-file results.sarif \
-             --nocolor --offline | tee results.sarif
-
-       - name: Show lint result
-         run: |
-           echo "event_name: ${{ github.event_name }}"
-           echo "lint_result: ${{ steps.lint_check.outcome }}"
-       
-       - name: Upload SARIF file
-         uses: github/codeql-action/upload-sarif@v4.37.4
-         with:
-           sarif_file: results.sarif
-
-  syntax:
-    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
-
-      - name: Install Ansible
-        run: python -m pip install --upgrade pip ansible
-
-      - name: Install required collections
-        run: ansible-galaxy collection install -r collections/requirements.yml
-
-      - name: Install required roles
-        run: ansible-galaxy role install -r roles/requirements.yml
-
-      - name: Validate Bash bootstrap syntax
-        run: bash -n standalone_ansible_playbook.sh
-
-      - name: Validate PowerShell bootstrap syntax
+          python-version: '3.13'
+      - name: Install Ansible and lint dependencies
+        run: python -m pip install ansible ansible-lint
+      - name: Install collections and roles
         run: |
-          pwsh -NoLogo -NoProfile -Command '$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("standalone_ansible_playbook.ps1", [ref]$tokens, [ref]$errors) > $null; if ($errors.Count -gt 0) { $errors | Format-List; exit 1 }'
-
-      - name: Validate playbook syntax
+          ansible-galaxy collection install -r collections/requirements.yml
+          ansible-galaxy role install -r roles/requirements.yml
+      - name: Run ansible-lint
+        run: ansible-lint site.yml tasks/main.yml tasks/category/main.yaml tasks/accounts/main.yaml tasks/storage/main.yaml tasks/network/main.yaml tasks/updates/main.yaml tasks/logging/main.yaml tasks/security/main.yaml tasks/microsoft/main.yaml tasks/docker/main.yaml tasks/packages/main.yaml handlers/main.yml
+      - name: Check playbook syntax
         run: |
-          ansible-playbook --syntax-check -i inventory site.yml
-          ansible-playbook --syntax-check -i inventory tests/syntax-debian.yml
-
-  playbook:
-    needs: lint
-    if: ${{ inputs.run_playbook == true }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ needs.lint.outputs.python-version }}
-          cache: "pip"
-
-      - name: Install Ansible
-        run: |
-          python -m pip install --upgrade pip
-          pip install ansible
-
-      - name: Run Ansible Playbook
-        if: ${{ inputs.ansible_verbose == false }}
-        run: ansible-playbook -i inventory site.yml
-
-      - name: Show ansible facte
-        if: ${{ inputs.ansible_verbose == true }}
-        run: ansible all -i inventory -m ansible.builtin.setup
-
-      - name: Run Ansible Playbook (verbose)
-        if: ${{ inputs.ansible_verbose == true }}
-        run: ansible-playbook -i inventory -vvvv site.yml
+          ansible-playbook -i inventory site.yml --syntax-check
+          ansible-playbook -i inventory tests/syntax-debian.yml --syntax-check

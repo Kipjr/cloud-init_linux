@@ -1,84 +1,91 @@
-<# PowerShell 7 bootstrap for Debian-based Ansible controllers. #>
+#!/usr/bin/env pwsh
+
 [CmdletBinding()]
-param(
+param (
+    [Parameter(Position = 0)]
+    [string]$Branch = "dev",
+    [Parameter(Position = 1)]
     [string]$GitHubRepoUrl = "https://github.com/Kipjr/cloud-init_linux.git",
-    [string]$RepoBranch = "feature/debian-ansible-provisioning",
-    [string]$PlaybookName = "site.yml",
-    [string]$WorkingDir = ""
+    [Parameter(Position = 2)]
+    [string]$WorkingDir = (Join-Path ([System.IO.Path]::GetTempPath()) "cloud-init_linux"),
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$AnsibleArgs
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-function Write-Log { param([string]$Message) Write-Host "[cloud-init_linux] $Message" }
-function Install-DebianPackages {
-    param([string[]]$Packages)
-    if (-not $IsLinux) { throw "Automatic dependency installation is supported on Debian-based Linux only." }
-    $Uid = (& id -u).Trim()
-    if ($Uid -eq "0") {
-        & apt-get update
-        if ($LASTEXITCODE -ne 0) { throw "apt-get update failed." }
-        & apt-get install -y @Packages
-    }
-    else {
-        & sudo apt-get update
-        if ($LASTEXITCODE -ne 0) { throw "sudo apt-get update failed." }
-        & sudo apt-get install -y @Packages
-    }
-    if ($LASTEXITCODE -ne 0) { throw "Package installation failed." }
-}
-function Invoke-Checked {
-    param([string]$File, [string[]]$Arguments)
-    & $File @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "$File failed with exit code $LASTEXITCODE" }
+if (-not $IsLinux) {
+    throw "This bootstrap script runs Ansible on a Debian or Ubuntu management host. Run it from Linux with PowerShell 7."
 }
 
-if (-not $WorkingDir) { $WorkingDir = (Get-Location).Path }
-$RepoDir = $env:CLOUD_INIT_REPO_DIR
-if (-not $RepoDir) {
-    $Candidates = @($WorkingDir, $PSScriptRoot) | Where-Object { $_ -and (Test-Path (Join-Path $_ $PlaybookName)) -and (Test-Path (Join-Path $_ ".git")) }
-    if ($Candidates.Count -gt 0) { $RepoDir = $Candidates[0] }
+if ((id -u) -eq 0) {
+    throw "Run as a regular user. Ansible will request sudo privileges when required."
 }
 
-if (-not $RepoDir) {
-    $CacheRoot = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME ".cache" }
-    $RepoDir = Join-Path (Join-Path $CacheRoot "cloud-init_linux") $RepoBranch
-    if (Test-Path (Join-Path $RepoDir ".git")) {
-        Write-Log "Repository already exists at $RepoDir; using the downloaded checkout."
-    } else {
-        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-            Install-DebianPackages -Packages @("git")
-        }
-        if (Test-Path $RepoDir) { Remove-Item -Path $RepoDir -Recurse -Force }
-        New-Item -ItemType Directory -Force -Path (Split-Path $RepoDir) | Out-Null
-        Invoke-Checked -File git -Arguments @("clone", "--depth", "1", "--branch", $RepoBranch, $GitHubRepoUrl, $RepoDir)
+sudo apt-get update
+if ($LASTEXITCODE -ne 0) {
+    throw "APT package index update failed."
+}
+sudo apt-get install -y git python3-venv python3-pip
+if ($LASTEXITCODE -ne 0) {
+    throw "Bootstrap package installation failed."
+}
+
+foreach ($command in @("git", "python3", "sudo")) {
+    if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
+        throw "Required command not found: $command"
     }
 }
 
-if (-not (Test-Path (Join-Path $RepoDir $PlaybookName))) { throw "Playbook not found: $RepoDir/$PlaybookName" }
-if (-not (Test-Path (Join-Path $RepoDir "collections/requirements.yml"))) { throw "Collection requirements file is missing." }
-
-if (-not (Get-Command python3 -ErrorAction SilentlyContinue)) {
-    Install-DebianPackages -Packages @("python3", "python3-venv", "python3-pip", "git")
+$RepoPath = if (Test-Path (Join-Path $PSScriptRoot ".git")) {
+    $PSScriptRoot
+} else {
+    if (Test-Path $WorkingDir) {
+        Remove-Item -Path $WorkingDir -Recurse -Force
+    }
+    New-Item -Path $WorkingDir -ItemType Directory -Force | Out-Null
+    git clone --depth 1 --branch $Branch $GitHubRepoUrl $WorkingDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Git clone failed."
+    }
+    $WorkingDir
 }
 
-$VenvDir = Join-Path $RepoDir ".venv"
-$AnsiblePlaybook = Join-Path $VenvDir "bin/ansible-playbook"
-if (-not (Test-Path $AnsiblePlaybook)) {
-    Invoke-Checked -File python3 -Arguments @("-m", "venv", $VenvDir)
-    $Python = Join-Path $VenvDir "bin/python"
-    Invoke-Checked -File $Python -Arguments @("-m", "pip", "install", "--upgrade", "pip", "ansible")
+$VenvPath = Join-Path $RepoPath ".venv"
+if (-not (Test-Path $VenvPath)) {
+    python3 -m venv $VenvPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python virtual environment creation failed."
+    }
 }
-$AnsibleGalaxy = Join-Path $VenvDir "bin/ansible-galaxy"
-$env:PATH = "$(Join-Path $VenvDir 'bin'):$env:PATH"
 
-Push-Location $RepoDir
+$Python = Join-Path $VenvPath "bin/python"
+$AnsiblePlaybook = Join-Path $VenvPath "bin/ansible-playbook"
+$Galaxy = Join-Path $VenvPath "bin/ansible-galaxy"
+
+& $Python -m pip install --upgrade pip ansible
+if ($LASTEXITCODE -ne 0) {
+    throw "Ansible installation failed."
+}
+
+Push-Location $RepoPath
 try {
-    Invoke-Checked -File $AnsibleGalaxy -Arguments @("collection", "install", "-r", "collections/requirements.yml")
-    if (Test-Path "roles/requirements.yml") { Invoke-Checked -File $AnsibleGalaxy -Arguments @("role", "install", "-r", "roles/requirements.yml") }
-    $ExtraArgs = @()
-    if ($env:ANSIBLE_EXTRA_ARGS) { $ExtraArgs = $env:ANSIBLE_EXTRA_ARGS -split '\s+' }
-    Write-Log "Executing $PlaybookName from $RepoDir"
-    Invoke-Checked -File $AnsiblePlaybook -Arguments (@("-i", "inventory", $PlaybookName) + $ExtraArgs)
+    & $Galaxy collection install -r collections/requirements.yml
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible collection installation failed."
+    }
+
+    & $Galaxy role install -r roles/requirements.yml
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible role installation failed."
+    }
+
+    & $AnsiblePlaybook -K -i inventory @AnsibleArgs site.yml
+    if ($LASTEXITCODE -ne 0) {
+        throw "Ansible playbook execution failed."
+    }
 }
-finally { Pop-Location }
+finally {
+    Pop-Location
+}
