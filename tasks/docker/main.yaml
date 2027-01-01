@@ -207,6 +207,18 @@
     enabled: true
     state: started
 
+- name: Configure Docker CLI to use the rootless daemon for Docker user
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/profile.d/docker-rootless.sh
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      if [ "$(id -u)" -eq 2001 ]; then
+        export DOCKER_HOST="unix:///run/user/2001/docker.sock"
+      fi
+
 - name: Grant administrator and Docker group access to Docker and containerd data
   become: true
   ansible.builtin.command:
