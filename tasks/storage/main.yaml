@@ -16,6 +16,25 @@
   loop: "{{ scsi_disk_lookup.results }}"
   when: item.stdout | length > 0
 
+- name: Read additional disk capacities
+  become: true
+  ansible.builtin.command: blockdev --getsize64 "{{ item.value }}"
+  loop: "{{ scsi_disks | dict2items }}"
+  register: scsi_disk_capacity
+  changed_when: false
+
+- name: Build additional disk capacity map
+  ansible.builtin.set_fact:
+    scsi_disk_sizes: "{{ scsi_disk_sizes | default({}) | combine({item.item.key: item.stdout | int}) }}"
+  loop: "{{ scsi_disk_capacity.results }}"
+
+- name: Require data disk to be the largest additional disk
+  ansible.builtin.assert:
+    that:
+      - scsi_disk_sizes['2'] > (scsi_disk_sizes | dict2items | rejectattr('key', 'equalto', '2') | map(attribute='value') | max)
+    fail_msg: "SCSI ID 2 must be the largest additional disk and is reserved for /mnt/data."
+  when: scsi_disks | length > 1
+
 - name: Validate SCSI disk assignments
   ansible.builtin.assert:
     that:
