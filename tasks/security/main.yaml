@@ -46,7 +46,7 @@
     ubtu26cis_level_2: false
     setup_audit: true
     run_audit: true
-  tags: [cis]
+  tags: [cis, level1-server]
 
 - name: Configure secure SSH daemon defaults
   become: true
