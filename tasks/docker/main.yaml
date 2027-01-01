@@ -225,8 +225,19 @@
     argv: [setfacl, -R, -m, "u:{{ PREDEFINED_ADMIN_USERNAME }}:rwX,g:{{ PREDEFINED_DOCKER_USERNAME }}:rwX", /mnt/data/docker, /mnt/data/containerd]
   changed_when: true
 
-- name: Set inherited ACLs on Docker and containerd data
+- name: Set default ACLs on Docker and containerd directories
   become: true
   ansible.builtin.command:
-    argv: [setfacl, -R, -m, "d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx", /mnt/data/docker, /mnt/data/containerd]
+    argv:
+      - find
+      - /mnt/data/docker
+      - /mnt/data/containerd
+      - -type
+      - d
+      - -exec
+      - setfacl
+      - -m
+      - "d:u:{{ PREDEFINED_ADMIN_USERNAME }}:rwx,d:g:{{ PREDEFINED_DOCKER_USERNAME }}:rwx"
+      - "{}"
+      - +
   changed_when: true
